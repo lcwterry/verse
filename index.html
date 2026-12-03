@@ -26,7 +26,7 @@
   </style>
   <script>
     // 每次在 Apps Script 更新產生新網址後，只需把下面這行的網址換成最新網址即可
-    const TARGET_URL = https://script.google.com/macros/s/AKfycbyjT1Vp7ctpYpo_Gq_jIO0R1o3tuDR44kG9rUDMWcTLOP_NnLWNX0WvWZA2dfmSNkHiSg/exec;
+    const TARGET_URL = "https://script.google.com/macros/s/AKfycbyjT1Vp7ctpYpo_Gq_jIO0R1o3tuDR44kG9rUDMWcTLOP_NnLWNX0WvWZA2dfmSNkHiSg/exec";
     const isValidTarget = /^https?:\/\//i.test(TARGET_URL);
     if (isValidTarget) {
       const destination = TARGET_URL.split('?')[0] + window.location.search;
