@@ -1,2985 +1,851 @@
-<!DOCTYPE html>
-<html lang="zh-Hant">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>樂享聖言金句咭</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@300;400;700&family=Noto+Sans+TC:wght@300;400;500;700&family=Noto+Serif+TC:wght@400;500;700&family=Zen+Maru+Gothic:wght@400;500;700;900&display=swap"
-    rel="stylesheet"
-  />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    body {
-      font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: #f1f5f9;
-    }
-    .font-serif-tc { font-family: 'Zen Maru Gothic', 'Noto Serif TC', sans-serif; }
-    canvas.card-canvas {
-      width: 100%;
-      max-width: 440px;
-      height: auto;
-      border-radius: 16px;
-      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
-      background-color: #eaf5e6;
-    }
-  </style>
-</head>
-<body class="text-slate-800 min-h-screen flex flex-col">
+/**
+ * 樂享聖言金句咭生成系統 - Google Apps Script 後端（乾淨完整版）
+ * 存放位置：本地專案資料夾 Code.gs / Google Sheet -> 擴充功能 -> Apps Script -> Code.gs
+ */
+const SHEET_RECORDS = 'Records';
+const SHEET_CONFIG = 'Config';
+const SHEET_STAFF_EMAILS = 'StaffEmails';
 
-  <!-- 頂部導覽列 -->
-  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-lg">📖</div>
-        <div>
-          <h1 class="text-base sm:text-lg font-bold tracking-wide leading-tight">樂享聖言金句咭</h1>
-          <div class="flex items-center gap-2 text-[11px] text-slate-300">
-            <span>譯本標準：新標點和合本（神版）</span>
-            <span class="text-slate-500">•</span>
-            <span id="syncStatusText" class="text-emerald-300 font-medium">已連線至教會雲端資料庫</span>
-          </div>
-        </div>
-      </div>
+const DEFAULT_REMINDER_SUBJECT_1 = '【溫馨提醒｜尚餘{days}天】樂享聖言金句咭交稿（{date} {ref}）';
+const DEFAULT_REMINDER_BODY_1 = '{name} 平安：\n\n謹提醒您負責的《樂享聖言》金句咭（{date}｜{ref}）距離刊出日期尚餘 {days} 天，目前尚未收到您的反思問題，敬請抽空填寫。\n\n{sender} 敬上';
+const DEFAULT_REMINDER_SUBJECT_2 = '【最後提醒｜尚餘{days}天】樂享聖言金句咭交稿（{date} {ref}）';
+const DEFAULT_REMINDER_BODY_2 = '{name} 平安：\n\n您的《樂享聖言》金句咭（{date}｜{ref}）距離刊出日期僅餘 {days} 天，目前尚未收到您的反思問題。為免影響排版出圖進度，敬請今天內點擊下方按鈕提交，謝謝！\n\n{sender} 敬上';
 
-      <div class="flex items-center gap-2">
-        <button
-          id="previewModeToggleBtn"
-          type="button"
-          onclick="togglePreviewAdminMode()"
-          class="hidden px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 hover:bg-amber-500 text-slate-950 shadow transition"
-        >
-          🛠️ 進入行政後台（設定追稿電郵）
-        </button>
-        <button
-          id="headerAdminLoginBtn"
-          type="button"
-          onclick="toggleAdminModeDirect()"
-          class="hidden px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-700 hover:bg-emerald-600 text-white shadow-xs transition"
-        >
-          🛠️ 行政後台
-        </button>
-        <button
-          type="button"
-          onclick="reloadFromServer()"
-          class="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
-        >
-          🔄 重新整理最新資料
-        </button>
-      </div>
-    </div>
-  </header>
+function doGet(e) {
+  const template = HtmlService.createTemplateFromFile('Index');
+  const modeParam = (e && e.parameter && e.parameter.mode) ? String(e.parameter.mode).trim().toLowerCase() : '';
+  template.initialMode = (modeParam === 'admin') ? 'admin' : 'staff';
+  template.initialStaff = (e && e.parameter && e.parameter.staff) ? String(e.parameter.staff).trim() : '';
+  template.initialTargetId = (e && e.parameter && e.parameter.id) ? String(e.parameter.id).trim() : '';
 
-  <!-- Toast 通知 -->
-  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+  return template
+    .evaluate()
+    .setTitle('樂享聖言金句咭')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1.0');
+}
 
-  <!-- 載入遮罩 -->
-  <div id="loadingOverlay" class="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center">
-    <div class="bg-white rounded-2xl px-6 py-4 shadow-xl flex items-center gap-3 text-sm font-bold text-slate-800">
-      <span class="w-5 h-5 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin"></span>
-      <span id="loadingMessage">正在載入最新經文資料...</span>
-    </div>
-  </div>
+function setupSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  <!-- 行政後台密碼驗證畫面 -->
-  <div id="adminLoginGate" class="hidden flex-1 flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl shadow-lg border border-slate-200 max-w-sm w-full p-6 space-y-4">
-      <div class="text-center space-y-1">
-        <div class="text-2xl">🔐</div>
-        <h2 class="text-lg font-bold text-slate-900">行政後台驗證</h2>
-        <p class="text-xs text-slate-500">請輸入管理員密碼（PIN）以進入校對與出圖系統</p>
-      </div>
-      <input
-        id="adminPinInput"
-        type="password"
-        placeholder="請輸入密碼"
-        onkeydown="if(event.key==='Enter') submitAdminLogin()"
-        class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-center text-base tracking-widest focus:outline-none focus:ring-2 focus:ring-emerald-600"
-      />
-      <button
-        type="button"
-        onclick="submitAdminLogin()"
-        class="w-full bg-emerald-800 hover:bg-emerald-900 text-white font-bold py-2.5 rounded-xl transition text-sm"
-      >
-        登入行政後台
-      </button>
-    </div>
-  </div>
-
-  <main id="mainAppContainer" class="hidden flex-1 max-w-7xl w-full mx-auto px-4 py-5 space-y-5">
-
-    <!-- ==================== 首頁進度表 ==================== -->
-    <section id="progressDashboard" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-      <div class="p-4 sm:p-5 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="text-base sm:text-lg font-bold text-slate-900 flex flex-wrap items-center gap-2">
-              📊 進度表
-              <span id="dashProgressPercent" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">0%</span>
-            </h2>
-            <p id="dashSubtitle" class="text-xs text-slate-500 mt-0.5"></p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <select id="dashQuarterFilter" onchange="renderProgressDashboard()" class="hidden bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-medium">
-              <option value="ALL">全部季度</option>
-              <option value="Q1">第一季 (1–3月)</option>
-              <option value="Q2">第二季 (4–6月)</option>
-              <option value="Q3">第三季 (7–9月)</option>
-              <option value="Q4">第四季 (10–12月)</option>
-            </select>
-            <select id="dashStatusFilter" onchange="renderProgressDashboard()" class="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-medium">
-              <option value="ALL">全部項目</option>
-              <option value="已交稿">只看已交稿</option>
-              <option value="未交稿">只看未交稿</option>
-            </select>
-          </div>
-        </div>
-        <div class="space-y-2.5">
-          <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-            <div id="dashProgressBar" class="h-full bg-gradient-to-r from-emerald-600 to-teal-500 rounded-full transition-all duration-500" style="width: 0%;"></div>
-          </div>
-          <div id="dashStatPills" class="grid grid-cols-2 gap-3 text-xs sm:text-sm"></div>
-        </div>
-      </div>
-
-      <div id="staffProgressTableWrap" class="hidden border-t border-slate-200">
-        <div class="max-h-64 overflow-y-auto overflow-x-hidden">
-          <table class="w-full table-fixed text-left text-xs sm:text-sm border-collapse">
-            <thead class="bg-slate-50 text-slate-600 sticky top-0 border-b border-slate-200">
-              <tr>
-                <th class="w-[25%] sm:w-[24%] py-2 px-2 sm:px-3 font-bold">日期</th>
-                <th class="w-[34%] sm:w-[36%] py-2 px-1.5 sm:px-3 font-bold">經文</th>
-                <th class="w-[20%] sm:w-[18%] py-2 px-1 sm:px-3 font-bold text-center">狀態</th>
-                <th class="w-[21%] sm:w-[22%] py-2 px-2 sm:px-3 font-bold text-right">
-                  <span class="sm:hidden">操作</span><span class="hidden sm:inline">快捷操作</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody id="staffProgressTableBody" class="divide-y divide-slate-100"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- ==================== 1. 同工填寫端 ==================== -->
-    <section id="staffView" class="hidden space-y-5">
-      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <span class="text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200">同工填寫入口</span>
-          <label for="staffNameFilterInput" class="text-sm font-bold text-slate-700">請輸入您的中文姓名：</label>
-          <div class="flex items-center gap-1.5">
-            <input
-              id="staffNameFilterInput"
-              type="text"
-              oninput="onStaffNameFilterInput()"
-              placeholder="輸入中文姓名（如：方啟源）"
-              class="w-48 sm:w-64 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600"
-            />
-            <button
-              id="clearStaffFilterBtn"
-              type="button"
-              onclick="clearStaffNameFilter()"
-              class="hidden px-2.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
-            >
-              清除
-            </button>
-          </div>
-        </div>
-        <span id="staffWindowBadge" class="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
-          🔒 僅顯示個人本季進度
-        </span>
-      </div>
-
-      <div id="staffEnterNamePrompt" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-8 sm:p-10 text-center space-y-2.5">
-        <div class="text-3xl">✍️</div>
-        <h3 id="staffPromptTitle" class="text-base sm:text-lg font-bold text-slate-900">請先在上方輸入您的中文姓名</h3>
-        <p id="staffPromptDesc" class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
-          輸入姓名後，系統只會顯示您個人本季負責的日期進度（最近期 10 天將以紅色標示），不會列出其他同工的資料，讓您專心填寫。
-        </p>
-      </div>
-
-      <div id="staffFormGrid" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
-            <p class="text-xs sm:text-sm font-bold text-slate-700">請核對日期與經文，並填寫反思問題</p>
-            <span id="staffStatusBadge" class="text-xs font-bold px-3 py-1 rounded-full"></span>
-          </div>
-
-          <div class="space-y-1.5">
-            <label id="staffDateSelectLabel" for="staffDateSelect" class="block text-sm font-bold text-slate-800">負責日期與經文</label>
-            <select id="staffDateSelect" onchange="onStaffDateChange()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800"></select>
-          </div>
-
-          <!-- 1. 讀經範圍全文（含節數） -->
-          <div class="bg-emerald-50/60 border border-emerald-100 rounded-2xl p-4 space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span id="staffCardDate" class="font-bold text-slate-600"></span>
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="font-bold text-emerald-900"><span id="staffCardRef"></span><span class="font-normal text-emerald-700 ml-1">（新標點和合本）</span></span>
-                <button
-                  id="staffFetchVerseBtn"
-                  type="button"
-                  onclick="autoFetchStaffScripture(true)"
-                  class="px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] transition"
-                >
-                  📖 自動貼上經文
-                </button>
-              </div>
-            </div>
-            <div class="text-[11px] font-bold text-emerald-800">1️⃣ 讀經範圍經文（已列出節數，供傳道人篩選）</div>
-            <p id="staffCardText" class="font-serif-tc text-sm sm:text-base leading-relaxed text-slate-800 whitespace-pre-line max-h-56 overflow-y-auto pr-1"></p>
-          </div>
-
-          <!-- 2. 從讀經範圍選出金句 -->
-          <div id="staffExcerptSection" class="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <label for="staffCardExcerptInput" class="text-xs sm:text-sm font-bold text-amber-950">
-                2️⃣ 從讀經範圍選出金句 <span class="font-normal text-amber-800">（限 50 字內，將印於金句咭上）</span>
-              </label>
-              <div class="flex items-center gap-2">
-                <button
-                  id="resetExcerptBtn"
-                  type="button"
-                  onclick="resetStaffExcerpt()"
-                  class="hidden px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[11px] transition"
-                >
-                  ↩️ 重設為前 50 字
-                </button>
-                <span id="staffExcerptCounter" class="text-xs font-bold text-amber-900">0 / 50 字</span>
-              </div>
-            </div>
-            <p id="staffExcerptHint" class="text-xs text-amber-800 leading-relaxed">
-              💡 請從上方讀經範圍選出核心金句（限 50 字內，系統會自動忽略節數）：
-            </p>
-            <textarea
-              id="staffCardExcerptInput"
-              rows="3"
-              maxlength="50"
-              oninput="onStaffReflectionInput()"
-              placeholder="請從讀經範圍選出 50 字內的核心金句..."
-              class="w-full font-serif-tc bg-white border border-amber-300 rounded-xl p-3 text-base leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
-            ></textarea>
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              <label for="staffCardRefInput" class="text-xs font-bold text-amber-950 whitespace-nowrap">所選金句節數（選填）：</label>
-              <input
-                id="staffCardRefInput"
-                type="text"
-                oninput="onStaffReflectionInput()"
-                placeholder="如讀經範圍為 約3:1-16，此處可填 約3:16（留空則同上方）"
-                class="flex-1 min-w-[200px] bg-white border border-amber-300 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-            </div>
-          </div>
-
-          <div class="space-y-2.5">
-            <div id="staffAssignedBanner" class="hidden flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs">
-              <span id="staffAssignedText" class="text-slate-600"></span>
-              <span id="staffChangedBadge" class="hidden font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">🔄 已調更／代寫</span>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div class="sm:col-span-2 space-y-1.5">
-                <label for="staffNameInput" class="block text-sm font-bold text-slate-800">中文姓名 <span class="text-red-500">*</span></label>
-                <input id="staffNameInput" type="text" oninput="onStaffReflectionInput()" placeholder="請輸入實際執筆同工的中文姓名" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base" />
-              </div>
-              <div class="space-y-1.5">
-                <label for="staffTitleSelect" class="block text-sm font-bold text-slate-800">銜頭 <span class="text-red-500">*</span></label>
-                <select id="staffTitleSelect" onchange="onStaffReflectionInput()" class="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-base font-medium">
-                  <option value="傳道">傳道</option>
-                  <option value="牧師">牧師</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between">
-              <label for="staffThemeTitleInput" class="text-sm font-bold text-slate-800">
-                反思標題 <span class="text-xs font-normal text-slate-500">（「反思：」固定顯示，標題限 10 字內）</span>
-              </label>
-              <span id="staffThemeCounter" class="text-xs font-bold text-slate-500">0 / 10 字</span>
-            </div>
-            <div class="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white focus-within:ring-2 focus-within:ring-emerald-600">
-              <span class="px-3.5 py-2.5 bg-rose-50 text-rose-900 font-serif-tc font-bold text-base border-r border-slate-200 select-none whitespace-nowrap">反思：</span>
-              <input
-                id="staffThemeTitleInput"
-                type="text"
-                maxlength="10"
-                oninput="onStaffReflectionInput()"
-                placeholder="與你的生命有何關係？"
-                class="flex-1 font-serif-tc font-bold px-3 py-2.5 text-base text-rose-900 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between">
-              <label for="staffReflectionInput" class="text-sm font-bold text-slate-800">反思問題 <span class="text-red-500">*</span> <span class="text-xs font-normal text-slate-500">（限 50 字內）</span></label>
-              <span id="staffCharCounter" class="text-xs font-bold text-slate-500">0 / 50 字</span>
-            </div>
-            <textarea id="staffReflectionInput" rows="3" maxlength="50" oninput="onStaffReflectionInput()" placeholder="請輸入 50 字內的反思問題，右側將即時預覽圓體排版效果..." class="w-full border border-slate-300 rounded-xl p-3.5 text-base leading-relaxed"></textarea>
-            <div id="staffOverflowWarn" class="hidden text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-              ⚠️ 文字略長，已接近底圖下方插圖位置，建議略為精簡字句。
-            </div>
-          </div>
-
-          <button type="button" onclick="submitStaffReflection()" class="w-full bg-emerald-800 hover:bg-emerald-900 text-white font-bold py-3.5 rounded-xl shadow-sm transition text-base">
-            ✅ 提交反思問題
-          </button>
-        </div>
-
-        <div class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col items-center">
-          <div class="w-full flex items-center justify-between gap-2 mb-3">
-            <h3 class="text-sm font-bold text-slate-800">👁️ 即時排版預覽</h3>
-            <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500">正式圖片由行政校對後生成</span>
-          </div>
-          <canvas id="staffCanvas" class="card-canvas select-none" oncontextmenu="return false;" style="-webkit-touch-callout: none; user-select: none;"></canvas>
-        </div>
-      </div>
-    </section>
-
-    <!-- ==================== 2. 行政後台 ==================== -->
-    <section id="adminView" class="hidden space-y-4">
-      <!-- 醒目頂部：自動電郵與追稿控制台 -->
-      <div class="bg-gradient-to-r from-emerald-50 via-white to-sky-50 rounded-2xl shadow-sm border border-emerald-200 p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <span class="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-            📬 自動電郵與追稿控制台 <span class="text-[11px] font-normal text-slate-500">（點擊按鈕可自訂追稿天數、收件郵箱、電郵內容與排程）</span>
-          </span>
-          <div class="flex flex-wrap items-center gap-2">
-            <button id="autoReminderToggleBtn" type="button" onclick="toggleAutoReminderPanel()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs transition">
-              📧 10天前及3天前電郵追稿：已關閉
-            </button>
-            <button id="recent10DaysBtn" type="button" onclick="toggleRecent10DaysPanel()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 transition">
-              📅 近10天交稿及出圖情況
-            </button>
-            <button id="quickNotifyToggleBtn" type="button" onclick="quickToggleSubmissionNotify()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition">
-              🔕 交稿電郵通知：已關閉
-            </button>
-          </div>
-        </div>
-
-        <div class="pt-2.5 border-t border-emerald-100 flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <button type="button" onclick="openImportModal()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white">
-              📥 批量匯入 Excel Summary
-            </button>
-            <button type="button" onclick="toggleQuarterBgPanel()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 transition">
-              🖼️ 季度底圖管理 (Q1–Q4)
-            </button>
-            <button type="button" onclick="toggleConfigPanel()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200">
-              ⚙️ 字體大小／色彩與版面微調
-            </button>
-          </div>
-          <button id="batchSaveDriveBtn" type="button" onclick="batchSaveAllToDrive()" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-teal-700 hover:bg-teal-800 text-white shadow-sm">
-            ☁️ 批量生成篩選圖片並存進公用 Drive
-          </button>
-        </div>
-      </div>
-
-      <!-- 每季背景底圖管理面板 (Q1-Q4) -->
-      <div id="quarterBgPanel" class="hidden bg-white rounded-2xl shadow-sm border border-emerald-200 p-5 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 class="text-sm font-bold text-slate-900">🖼️ 每季背景底圖管理（Q1–Q4 各自獨立）</h3>
-            <p class="text-xs text-slate-500 mt-0.5">系統會依照經文日期自動套用對應季度的底圖；上傳後自動存進 Google Drive 並即時同步至全體同工預覽。</p>
-          </div>
-          <button type="button" onclick="toggleQuarterBgPanel()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 transition">
-            ✕ 收合
-          </button>
-        </div>
-        <div id="quarterBgGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"></div>
-      </div>
-
-      <!-- 自訂天數及自訂內容自動電郵追稿設定面板 -->
-      <div id="autoReminderPanel" class="hidden bg-white rounded-2xl shadow-sm border border-emerald-200 p-5 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 class="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
-              📧 自動電郵追稿設定（可自訂提前天數與電郵內容）
-              <span id="reminderStatusPill" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">已關閉</span>
-            </h3>
-            <p class="text-xs text-slate-500 mt-0.5">每日早上 09:00 自動檢查符合以下提前天數且仍「未交」的經文並寄出提醒電郵。</p>
-          </div>
-          <button type="button" onclick="toggleAutoReminderPanel()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 transition">
-            ✕ 收合
-          </button>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-amber-50/70 border border-amber-200 rounded-xl p-3.5">
-          <div class="space-y-1.5">
-            <label for="cfgReminderDays1" class="block font-bold text-amber-950">⏰ 第一次溫馨提醒（刊出前多少天）</label>
-            <div class="flex items-center gap-2">
-              <input id="cfgReminderDays1" type="number" min="0" max="90" oninput="onReminderDaysInput()" placeholder="例如：10" class="w-28 bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500" />
-              <span class="text-slate-700 font-medium">天前寄出第一次提醒（填 <code class="bg-white px-1 rounded">0</code> 或留空則停用）</span>
-            </div>
-          </div>
-
-          <div class="space-y-1.5">
-            <label for="cfgReminderDays2" class="block font-bold text-rose-950">🚨 第二次最後提醒並 CC 管理員（刊出前多少天）</label>
-            <div class="flex items-center gap-2">
-              <input id="cfgReminderDays2" type="number" min="0" max="90" oninput="onReminderDaysInput()" placeholder="例如：3" class="w-28 bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-bold text-center text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500" />
-              <span class="text-slate-700 font-medium">天前寄出最後提醒（填 <code class="bg-white px-1 rounded">0</code> 或留空則停用）</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-          <div class="space-y-1.5 bg-sky-50/60 border border-sky-200 rounded-xl p-3.5">
-            <label for="cfgSenderFromEmail" class="block font-bold text-sky-950">指定寄件人／回覆郵箱 <span class="font-normal text-sky-700">（選填）</span></label>
-            <input id="cfgSenderFromEmail" type="email" placeholder="例如：it@church.org.hk" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-600" />
-            <p class="text-[11px] text-slate-600 leading-relaxed">
-              • <strong>寄件顯示名稱</strong>：預設為「<strong>資訊部</strong>」。<br/>
-              • 若已於 Gmail「寄件者地址」完成別名驗證，系統將直接以該郵箱寄出；否則自動設為 Reply-To。
-            </p>
-          </div>
-
-          <div class="space-y-1.5 bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5">
-            <label for="cfgReminderOverrideEmail" class="block font-bold text-emerald-950">指定統一接收追稿郵箱 <span class="font-normal text-emerald-700">（選填）</span></label>
-            <input id="cfgReminderOverrideEmail" type="text" placeholder="例如：office@church.org.hk（多個請用逗號分隔）" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
-            <p class="text-[11px] text-slate-600 leading-relaxed">
-              • <strong>有填寫</strong>：所有追稿均改寄至此指定郵箱。<br/>
-              • <strong>留空</strong>：系統自動按 Google Sheet 的 <code>StaffEmails</code> 分頁寄給各負責同工。
-            </p>
-          </div>
-
-          <div class="space-y-1.5 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-            <label for="cfgAdminCcEmail" class="block font-bold text-slate-800">第二次最後提醒自動 CC 郵箱 <span class="font-normal text-slate-500">（選填）</span></label>
-            <input id="cfgAdminCcEmail" type="text" placeholder="例如：admin@church.org.hk（多個請用逗號分隔）" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
-            <p class="text-[11px] text-slate-600 leading-relaxed">
-              在<strong>第二次最後提醒</strong>時，系統會自動 CC 副本至此郵箱（並用於接收缺電郵提示）。
-            </p>
-          </div>
-        </div>
-
-        <div class="bg-indigo-50/60 border border-indigo-200 rounded-xl p-4 space-y-3 text-xs">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 class="font-bold text-indigo-950 text-xs sm:text-sm">✍️ 自訂追稿電郵主旨與內文模板</h4>
-              <p class="text-[11px] text-indigo-800 mt-0.5">
-                可用變數：
-                <code class="bg-white px-1.5 py-0.5 rounded border border-indigo-200">{name}</code> 同工姓名、
-                <code class="bg-white px-1.5 py-0.5 rounded border border-indigo-200">{date}</code> 刊出日期、
-                <code class="bg-white px-1.5 py-0.5 rounded border border-indigo-200">{ref}</code> 經文出處、
-                <code class="bg-white px-1.5 py-0.5 rounded border border-indigo-200">{days}</code> 尚餘天數、
-                <code class="bg-white px-1.5 py-0.5 rounded border border-indigo-200">{sender}</code> 寄件署名
-                <span class="text-slate-600">（系統會在內文下方自動附上「✍️ 立即前往個人填寫頁」按鈕）</span>
-              </p>
-            </div>
-            <button type="button" onclick="resetReminderEmailTemplates()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-100 text-indigo-900 border border-indigo-300 font-bold text-[11px] transition">
-              ↩️ 還原預設電郵文字
-            </button>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="bg-white border border-indigo-200 rounded-xl p-3 space-y-2">
-              <div class="font-bold text-amber-900">⏰ 第一次提醒（溫馨提醒）電郵內容</div>
-              <div>
-                <label for="cfgReminderSubject1" class="block text-[11px] font-bold text-slate-600 mb-1">電郵主旨</label>
-                <input id="cfgReminderSubject1" type="text" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-              </div>
-              <div>
-                <label for="cfgReminderBody1" class="block text-[11px] font-bold text-slate-600 mb-1">電郵內文（支援直接按 Enter 換行）</label>
-                <textarea id="cfgReminderBody1" rows="4" class="w-full border border-slate-300 rounded-lg p-2.5 text-xs leading-relaxed text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
-              </div>
-            </div>
-
-            <div class="bg-white border border-rose-200 rounded-xl p-3 space-y-2">
-              <div class="font-bold text-rose-900">🚨 第二次提醒（最後提醒）電郵內容</div>
-              <div>
-                <label for="cfgReminderSubject2" class="block text-[11px] font-bold text-slate-600 mb-1">電郵主旨</label>
-                <input id="cfgReminderSubject2" type="text" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500" />
-              </div>
-              <div>
-                <label for="cfgReminderBody2" class="block text-[11px] font-bold text-slate-600 mb-1">電郵內文（支援直接按 Enter 換行）</label>
-                <textarea id="cfgReminderBody2" rows="4" class="w-full border border-slate-300 rounded-lg p-2.5 text-xs leading-relaxed text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500"></textarea>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
-          <button type="button" onclick="saveReminderEmailSettings()" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition">
-            💾 只儲存天數、郵箱及電郵內容
-          </button>
-          <button id="panelReminderToggleBtn" type="button" onclick="toggleAutoReminderTrigger()" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm transition">
-            ✅ 儲存設定並開啟每日 09:00 自動追稿
-          </button>
-        </div>
-      </div>
-
-      <!-- 近10天交稿及生成圖片情況面板 -->
-      <div id="recent10DaysPanel" class="hidden bg-white rounded-2xl shadow-sm border border-rose-200 overflow-hidden">
-        <div class="p-4 sm:p-5 bg-rose-50/60 border-b border-rose-100 space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 class="text-sm sm:text-base font-bold text-slate-900 flex flex-wrap items-center gap-2">
-                📅 近 10 天交稿及生成圖片情況
-                <span id="recent10RangeBadge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800"></span>
-              </h3>
-              <p class="text-xs text-slate-500 mt-0.5">重點檢視未來 10 天內每天的交稿狀態與 JPG 成品出圖進度。</p>
-            </div>
-            <button type="button" onclick="toggleRecent10DaysPanel()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 transition">
-              ✕ 收合
-            </button>
-          </div>
-
-          <div class="bg-white border border-rose-200/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-            <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-              <label for="cfgRecent10ReportEmail" class="font-bold text-slate-800 whitespace-nowrap">📨 每日 09:00 及 14:00 電郵彙報至：</label>
-              <input id="cfgRecent10ReportEmail" type="text" placeholder="輸入接收郵箱（多個請用逗號分隔，留空則用管理員CC郵箱）" class="flex-1 min-w-[210px] bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500" />
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button type="button" onclick="sendRecent10ReportNow()" class="px-3 py-1.5 rounded-lg font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition whitespace-nowrap">
-                📤 立即寄出彙報
-              </button>
-              <button id="recent10ReportToggleBtn" type="button" onclick="toggleRecent10ReportTrigger()" class="px-3.5 py-1.5 rounded-lg font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition whitespace-nowrap">
-                ⏰ 開啟每日 09:00 及 14:00 自動彙報
-              </button>
-            </div>
-          </div>
-
-          <div id="recent10SummaryPills" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs"></div>
-        </div>
-        <div class="overflow-x-auto max-h-80 overflow-y-auto">
-          <table class="w-full text-left text-xs sm:text-sm border-collapse">
-            <thead class="bg-slate-50 text-slate-600 sticky top-0 border-b border-slate-200">
-              <tr>
-                <th class="py-2.5 px-3 font-bold whitespace-nowrap">日期</th>
-                <th class="py-2.5 px-3 font-bold whitespace-nowrap">負責同工</th>
-                <th class="py-2.5 px-3 font-bold whitespace-nowrap">經文</th>
-                <th class="py-2.5 px-3 font-bold text-center whitespace-nowrap">交稿情況</th>
-                <th class="py-2.5 px-3 font-bold text-center whitespace-nowrap">生成圖片情況</th>
-                <th class="py-2.5 px-3 font-bold text-right whitespace-nowrap">快捷操作</th>
-              </tr>
-            </thead>
-            <tbody id="recent10TableBody" class="divide-y divide-slate-100"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- 字體與版面微調面板 -->
-      <div id="configPanel" class="hidden bg-white rounded-2xl shadow-sm border border-amber-200 p-5 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 class="text-sm font-bold text-slate-900">⚙️ 字體、色彩與版面安全區設定（附圖圓體靠左標準）</h3>
-            <p class="text-xs text-slate-500">若舊版雲端設定尚未切換至附圖新排版，可點「🎨 一鍵套用附圖預設排版」再按儲存。</p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <button type="button" onclick="applyBossSamplePreset()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm">
-              🎨 一鍵套用附圖預設排版
-            </button>
-            <button type="button" onclick="saveConfigToServer(true)" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-800 hover:bg-emerald-900 text-white shadow-sm">
-              📌 設為教會公用預設（儲存至雲端）
-            </button>
-            <button type="button" onclick="restoreChurchPresetServer()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300">
-              ↩️ 還原公用預設
-            </button>
-          </div>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-          <div>
-            <label class="font-bold text-slate-700 block mb-1">文字對齊方式</label>
-            <select id="cfgTextAlign" onchange="onConfigInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
-              <option value="left">靠左對齊（附圖預設）</option>
-              <option value="center">置中對齊</option>
-            </select>
-          </div>
-          <div>
-            <label class="font-bold text-slate-700 block mb-1">經文與標題字體</label>
-            <select id="cfgScriptureFont" onchange="onConfigInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
-              <option value="Zen Maru Gothic">圓體（附圖預設）</option>
-              <option value="Noto Serif TC">思源宋體</option>
-              <option value="LXGW WenKai TC">霞鶩文楷</option>
-              <option value="Noto Sans TC">思源黑體</option>
-              <option value="DFKai-SB">系統標楷體</option>
-            </select>
-          </div>
-          <div>
-            <label class="font-bold text-slate-700 block mb-1">反思與署名字體</label>
-            <select id="cfgReflectionFont" onchange="onConfigInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
-              <option value="Zen Maru Gothic">圓體（附圖預設）</option>
-              <option value="Noto Serif TC">思源宋體</option>
-              <option value="Noto Sans TC">思源黑體</option>
-              <option value="LXGW WenKai TC">霞鶩文楷</option>
-              <option value="DFKai-SB">系統標楷體</option>
-            </select>
-          </div>
-          <div>
-            <label class="font-bold text-slate-700 block mb-1">經文出處粗幼</label>
-            <select id="cfgRefWeight" onchange="onConfigInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
-              <option value="400">標準</option><option value="500">中等</option><option value="700">粗體（預設）</option><option value="900">特粗</option>
-            </select>
-          </div>
-          <div>
-            <label class="font-bold text-slate-700 block mb-1">金句內文粗幼</label>
-            <select id="cfgBodyWeight" onchange="onConfigInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
-              <option value="400">標準</option><option value="500">中等</option><option value="700">粗體（預設）</option><option value="900">特粗</option>
-            </select>
-          </div>
-          <div>
-            <label class="font-bold text-slate-700 block mb-1">反思大標題粗幼</label>
-            <select id="cfgTitleWeight" onchange="onConfigInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
-              <option value="500">中等</option><option value="700">粗體</option><option value="900">特粗（預設）</option>
-            </select>
-          </div>
-          <div>
-            <label class="font-bold text-slate-700 block mb-1">反思問題粗幼</label>
-            <select id="cfgReflWeight" onchange="onConfigInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white">
-              <option value="400">標準</option><option value="500">中等</option><option value="700">粗體（預設）</option><option value="900">特粗</option>
-            </select>
-          </div>
-          <div class="flex items-center gap-4 pt-3">
-            <label class="flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
-              <input id="cfgAccentColor" type="color" oninput="onConfigInput()" class="w-8 h-8 rounded-lg border border-slate-300 cursor-pointer" />
-              <span>標題／出處色</span>
-            </label>
-            <label class="flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
-              <input id="cfgBodyColor" type="color" oninput="onConfigInput()" class="w-8 h-8 rounded-lg border border-slate-300 cursor-pointer" />
-              <span>內文色</span>
-            </label>
-          </div>
-          <div>
-            <div class="flex justify-between mb-1"><label class="font-bold">讀經出處大小</label><span id="cfgRefSizeVal" class="font-mono text-emerald-800 font-bold">30px</span></div>
-            <input id="cfgRefSize" type="range" min="20" max="52" oninput="onConfigInput()" class="w-full accent-emerald-700" />
-          </div>
-          <div>
-            <div class="flex justify-between mb-1"><label class="font-bold">金句內文大小</label><span id="cfgBodySizeVal" class="font-mono text-emerald-800 font-bold">42px</span></div>
-            <input id="cfgBodySize" type="range" min="22" max="60" oninput="onConfigInput()" class="w-full accent-emerald-700" />
-          </div>
-          <div>
-            <div class="flex justify-between mb-1"><label class="font-bold">反思大標題大小</label><span id="cfgTitleSizeVal" class="font-mono text-emerald-800 font-bold">54px</span></div>
-            <input id="cfgTitleSize" type="range" min="36" max="84" oninput="onConfigInput()" class="w-full accent-emerald-700" />
-          </div>
-          <div>
-            <div class="flex justify-between mb-1"><label class="font-bold">反思問題大小</label><span id="cfgReflSizeVal" class="font-mono text-emerald-800 font-bold">38px</span></div>
-            <input id="cfgReflSize" type="range" min="20" max="52" oninput="onConfigInput()" class="w-full accent-emerald-700" />
-          </div>
-          <div>
-            <div class="flex justify-between mb-1"><label class="font-bold">「是日金句」頂部起點</label><span id="cfgTopRatioVal" class="font-mono text-emerald-800 font-bold">19%</span></div>
-            <input id="cfgTopRatio" type="range" min="0.10" max="0.35" step="0.005" oninput="onConfigInput()" class="w-full accent-emerald-700" />
-          </div>
-          <div>
-            <div class="flex justify-between mb-1"><label class="font-bold">文字底部安全線</label><span id="cfgBottomRatioVal" class="font-mono text-emerald-800 font-bold">64%</span></div>
-            <input id="cfgBottomRatio" type="range" min="0.35" max="0.85" step="0.01" oninput="onConfigInput()" class="w-full accent-emerald-700" />
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-5 pt-2 border-t border-slate-100 text-xs">
-          <label class="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
-            <input id="cfgShowCornerDate" type="checkbox" onchange="onConfigInput()" class="w-4 h-4 rounded accent-emerald-700" />
-            右上角顯示日期（YYYY.MM.DD）
-          </label>
-          <label class="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
-            <input id="cfgShowVersion" type="checkbox" onchange="onConfigInput()" class="w-4 h-4 rounded accent-emerald-700" />
-            在讀經出處後標註「（新標點和合本）」
-          </label>
-          <label class="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
-            <input id="cfgShowCornerAuthor" type="checkbox" onchange="onConfigInput()" class="w-4 h-4 rounded accent-emerald-700" />
-            反思問題下方顯示同工姓名及銜頭
-          </label>
-        </div>
-
-        <div class="bg-sky-50/80 border border-sky-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <label class="inline-flex items-center gap-2 font-bold text-sky-950 cursor-pointer">
-            <input id="cfgNotifyOnSubmit" type="checkbox" onchange="onConfigInput()" class="w-4 h-4 rounded accent-sky-700" />
-            🔔 啟用同工交稿即時電郵通知（有人提交反思即自動發信）
-          </label>
-          <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[240px] justify-end">
-            <label for="cfgSubmitNotifyEmail" class="font-bold text-slate-700 whitespace-nowrap">通知接收郵箱：</label>
-            <input
-              id="cfgSubmitNotifyEmail"
-              type="text"
-              oninput="onConfigInput()"
-              placeholder="例如：admin@church.org.hk（多個請用逗號分隔）"
-              class="w-full sm:w-72 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-600"
-            />
-            <button
-              type="button"
-              onclick="saveConfigToServer(false)"
-              class="px-3 py-1.5 rounded-lg font-bold bg-sky-700 hover:bg-sky-800 text-white whitespace-nowrap transition"
-            >
-              💾 儲存通知設定
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 雙欄校對區 -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-          <div class="p-3.5 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <select id="adminFilterSelect" onchange="renderAdminList()" class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium">
-              <option value="ALL">全部狀態</option>
-              <option value="未交">未交</option>
-              <option value="已交">已交（待校對）</option>
-              <option value="已校對">已校對</option>
-              <option value="已出圖">已出圖</option>
-              <option value="CHANGED">🔄 已調更／換人</option>
-            </select>
-            <input id="adminSearchInput" type="text" oninput="renderAdminList()" placeholder="搜尋日期、姓名、經文..." class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm" />
-          </div>
-          <div id="adminRecordList" class="divide-y divide-slate-100 max-h-[680px] overflow-y-auto"></div>
-        </div>
-
-        <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <h3 id="adminEditorTitle" class="text-base font-bold text-slate-900">請選擇左側經文進行校對</h3>
-            <a id="adminDriveFileLink" href="#" target="_blank" class="hidden text-xs font-bold text-emerald-700 underline">🔗 開啟公用 Drive 成品圖</a>
-          </div>
-
-          <div id="adminEditorBody" class="hidden space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">日期</label>
-                <input id="editDate" type="date" oninput="onAdminFieldInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">中文姓名</label>
-                <input id="editStaffName" type="text" oninput="onAdminFieldInput()" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">銜頭</label>
-                <select id="editStaffTitle" onchange="onAdminFieldInput()" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm">
-                  <option value="傳道">傳道</option>
-                  <option value="牧師">牧師</option>
-                </select>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">進度狀態</label>
-                <select id="editStatus" class="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm">
-                  <option value="未交">未交</option>
-                  <option value="已交">已交</option>
-                  <option value="已校對">已校對</option>
-                  <option value="已出圖">已出圖</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div class="sm:col-span-2">
-                <label class="block text-xs font-bold text-slate-600 mb-1">讀經範圍（顯示於頂部置中，如：約3:1-16）</label>
-                <div class="flex gap-2">
-                  <input id="editScriptureRef" type="text" oninput="onAdminFieldInput()" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm" />
-                  <button
-                    id="adminFetchRangeBtn"
-                    type="button"
-                    onclick="autoFetchAdminRangeScripture(true)"
-                    class="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 whitespace-nowrap transition"
-                  >
-                    📖 自動貼上範圍經文
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-600 mb-1">所選金句節數（如：約3:16）</label>
-                <div class="flex gap-1.5">
-                  <input id="editCardScriptureRef" type="text" oninput="onAdminFieldInput()" placeholder="留空則同左欄" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
-                  <button
-                    id="adminFetchVerseBtn"
-                    type="button"
-                    onclick="autoFetchAdminScripture()"
-                    title="依所選金句節數自動抓取金句"
-                    class="px-2.5 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 whitespace-nowrap transition"
-                  >
-                    抓取金句
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- 讀經範圍全文（含節數，供行政核對與篩選） -->
-            <div class="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3 space-y-1.5">
-              <div class="flex items-center justify-between text-xs">
-                <span class="font-bold text-emerald-900">📖 讀經範圍經文（已列出節數，供核對及篩選）</span>
-                <span id="adminRangeRefLabel" class="font-bold text-emerald-700"></span>
-              </div>
-              <div id="adminRangeScriptureBox" class="font-serif-tc text-xs sm:text-sm leading-relaxed text-slate-800 whitespace-pre-line max-h-40 overflow-y-auto pr-1">（尚未載入讀經範圍經文）</div>
-            </div>
-
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <label class="block text-xs font-bold text-slate-600">從讀經範圍選出金句（新標點和合本，限 50 字內，支援手動換行）</label>
-                <span id="adminScriptureCounter" class="text-xs font-bold text-slate-500">0 / 50 字</span>
-              </div>
-              <textarea id="editScriptureText" rows="3" maxlength="50" oninput="onAdminFieldInput()" class="w-full border border-slate-300 rounded-xl p-3 text-sm leading-relaxed"></textarea>
-            </div>
-
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <label class="block text-xs font-bold text-slate-600">反思標題（「反思：」為預設必顯前綴，標題限 10 字內）</label>
-                <span id="adminThemeCounter" class="text-xs font-bold text-slate-500">0 / 10 字</span>
-              </div>
-              <div class="flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white focus-within:ring-2 focus-within:ring-emerald-600">
-                <span class="px-3 py-2 bg-rose-50 text-rose-900 font-serif-tc font-bold text-sm border-r border-slate-200 select-none whitespace-nowrap">反思：</span>
-                <input id="editThemeTitle" type="text" maxlength="10" oninput="onAdminFieldInput()" placeholder="與你的生命有何關係？" class="flex-1 font-serif-tc font-bold px-3 py-2 text-sm text-rose-900 focus:outline-none" />
-              </div>
-            </div>
-
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <label class="block text-xs font-bold text-slate-600">反思問題（限 50 字內，支援手動換行）</label>
-                <span id="adminReflectionCounter" class="text-xs font-bold text-slate-500">0 / 50 字</span>
-              </div>
-              <textarea id="editReflection" rows="3" maxlength="50" oninput="onAdminFieldInput()" class="w-full border border-slate-300 rounded-xl p-3 text-sm leading-relaxed"></textarea>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              <button type="button" onclick="saveAdminRecordToServer()" class="flex-1 bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-bold py-2.5 px-4 rounded-xl">
-                💾 儲存校對至 Google Sheet
-              </button>
-              <button type="button" onclick="generateAndSaveToDrive()" class="flex-1 bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-bold py-2.5 px-4 rounded-xl">
-                ☁️ 生成 JPG 並存進公用 Drive
-              </button>
-              <button type="button" onclick="deleteCurrentRecord()" class="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs sm:text-sm font-bold py-2.5 px-3 rounded-xl">
-                🗑️
-              </button>
-            </div>
-
-            <div class="pt-2 flex flex-col items-center">
-              <canvas id="adminCanvas" class="card-canvas"></canvas>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <!-- 批量匯入彈窗 -->
-  <div id="importModal" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl p-5 space-y-4">
-      <div class="flex items-center justify-between border-b pb-3">
-        <h3 class="font-bold text-slate-900">📥 批量匯入 Excel Summary</h3>
-        <button type="button" onclick="closeImportModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
-      </div>
-      <p class="text-xs text-slate-500">直接從 Excel 複製多列貼上（欄位順序：日期｜中文姓名｜讀經出處｜金句內容｜反思問題｜反思大標題(選填)｜金句出處(選填)）</p>
-      <textarea id="bulkPasteInput" rows="6" placeholder="2027-01-01&#9;方啟源傳道&#9;約3:1-16&#9;神愛世人，甚至將他的獨生子賜給他們，叫一切信他的，不至滅亡，反得永生。&#9;&#9;反思：與你的生命有何關係？&#9;約3:16" class="w-full border border-slate-300 rounded-xl p-3 text-xs font-mono"></textarea>
-      <div class="flex flex-wrap justify-end gap-2">
-        <button type="button" onclick="closeImportModal()" class="px-4 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100">取消</button>
-        <button type="button" onclick="submitBulkImport('merge')" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white">🔄 依日期合併更新（保留已交反思）</button>
-        <button type="button" onclick="submitBulkImport('append')" class="px-4 py-2 rounded-xl text-xs font-bold bg-sky-700 hover:bg-sky-800 text-white">＋ 附加資料</button>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    const RAW_MODE = '<?= initialMode ?>';
-    const RAW_STAFF = '<?= initialStaff ?>';
-    const RAW_TARGET_ID = '<?= initialTargetId ?>';
-    const INITIAL_MODE = RAW_MODE.indexOf('<' + '?=') === 0 ? 'staff' : RAW_MODE;
-    const INITIAL_STAFF = RAW_STAFF.indexOf('<' + '?=') === 0 ? '' : RAW_STAFF;
-    const INITIAL_TARGET_ID = RAW_TARGET_ID.indexOf('<' + '?=') === 0 ? '' : RAW_TARGET_ID;
-    const IS_GAS_ENV = typeof google !== 'undefined' && google.script && google.script.run;
-    let activeMode = INITIAL_MODE;
-
-    const DEFAULT_REFLECTION_PREFIX = '反思：';
-    const DEFAULT_REFLECTION_BODY = '與你的生命有何關係？';
-    const MAX_TITLE_CHARS = 10;
-    const MAX_REFLECTION_CHARS = 50;
-    const MAX_SCRIPTURE_CHARS = 50;
-    const DEFAULT_REMINDER_SUBJECT_1 = '【溫馨提醒｜尚餘{days}天】樂享聖言金句咭交稿（{date} {ref}）';
-    const DEFAULT_REMINDER_BODY_1 = '{name} 平安：\n\n謹提醒您負責的《樂享聖言》金句咭（{date}｜{ref}）距離刊出日期尚餘 {days} 天，目前尚未收到您的反思問題，敬請抽空填寫。\n\n{sender} 敬上';
-    const DEFAULT_REMINDER_SUBJECT_2 = '【最後提醒｜尚餘{days}天】樂享聖言金句咭交稿（{date} {ref}）';
-    const DEFAULT_REMINDER_BODY_2 = '{name} 平安：\n\n您的《樂享聖言》金句咭（{date}｜{ref}）距離刊出日期僅餘 {days} 天，目前尚未收到您的反思問題。為免影響排版出圖進度，敬請今天內點擊下方按鈕提交，謝謝！\n\n{sender} 敬上';
-
-    const QUARTER_META = [
-      { key: 'Q1', label: '第一季', months: '1–3 月' },
-      { key: 'Q2', label: '第二季', months: '4–6 月' },
-      { key: 'Q3', label: '第三季', months: '7–9 月' },
-      { key: 'Q4', label: '第四季', months: '10–12 月' }
+  // 1. Records 分頁
+  let recSheet = ss.getSheetByName(SHEET_RECORDS);
+  if (!recSheet) {
+    recSheet = ss.insertSheet(SHEET_RECORDS);
+    const headers = [
+      'id', 'date', 'assignedStaff', 'staffName', 'staffTitle',
+      'scriptureRef', 'scriptureText', 'reflection', 'status', 'updatedAt',
+      'imageUrl', 'themeTitle', 'cardScriptureText', 'cardScriptureRef'
     ];
+    recSheet.appendRow(headers);
+    recSheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#e2e8f0');
+    recSheet.setFrozenRows(1);
 
-    const BOSS_SAMPLE_STYLE = {
-      textAlign: 'left',
-      topRatio: '0.185',
-      bottomRatio: '0.64',
-      sideMargin: '0.10',
-      scriptureFont: 'Zen Maru Gothic',
-      reflectionFont: 'Zen Maru Gothic',
-      refFontSize: '30',
-      bodyFontSize: '42',
-      titleFontSize: '54',
-      reflFontSize: '38',
-      authorFontSize: '28',
-      refFontWeight: '700',
-      bodyFontWeight: '700',
-      titleFontWeight: '900',
-      reflFontWeight: '700',
-      authorFontWeight: '700',
-      lineHeight: '1.52',
-      accentColor: '#C57068',
-      bodyColor: '#C57068',
-      showCornerDate: 'true',
-      showVersion: 'false',
-      showCornerAuthor: 'true'
+    recSheet.appendRow([
+      '20270101', '2027-01-01', '方啟源傳道', '方啟源', '傳道',
+      '約3:1-16',
+      '16 神愛世人，甚至將他的獨生子賜給他們，叫一切信他的，不至滅亡，反得永生。',
+      '神將獨生子賜給你，對你的生命有何改變？\n你會如何與人分享此訊息？',
+      '已交', '2026-12-15 10:20', '', '反思：與你的生命有何關係？',
+      '神愛世人，甚至將他的獨生子賜給他們，叫一切信他的，不至滅亡，反得永生。',
+      '約3:16'
+    ]);
+    recSheet.appendRow([
+      '20270102', '2027-01-02', '黃志明牧師', '黃志明', '牧師',
+      '腓立比書 4:6-7',
+      '6 應當一無掛慮，只要凡事藉著禱告、祈求，和感謝，將你們所要的告訴神。\n7 神所賜、出人意外的平安必在基督耶穌裡保守你們的心懷意念。',
+      '', '未交', '', '', '', '', ''
+    ]);
+  } else {
+    const lastCol = recSheet.getLastColumn();
+    if (lastCol < 12) {
+      recSheet.getRange(1, 12).setValue('themeTitle').setFontWeight('bold').setBackground('#e2e8f0');
+    }
+    if (lastCol < 13) {
+      recSheet.getRange(1, 13).setValue('cardScriptureText').setFontWeight('bold').setBackground('#e2e8f0');
+    }
+    if (lastCol < 14) {
+      recSheet.getRange(1, 14).setValue('cardScriptureRef').setFontWeight('bold').setBackground('#e2e8f0');
+    }
+  }
+
+  // 2. Config 分頁
+  const defaultConfigs = [
+    ['adminPin', '2027', '備用管理員代碼（目前已預設免密碼直入 ?mode=admin）'],
+    ['outputFolderId', '', '【必填】已生成金句咭存放的 Google Drive 資料夾 ID'],
+    ['webAppUrl', '', '【自動追稿必填】同工填寫網址（建議填 GitHub 固定網址，不含 ?mode=admin）'],
+    ['reminderDays1', '10', '第一次自動追稿提前天數（例如 10 代表 10 天前溫馨提醒，留空或 0 則停用）'],
+    ['reminderDays2', '3', '第二次自動追稿提前天數（例如 3 代表 3 天前最後提醒並 CC 管理員，留空或 0 則停用）'],
+    ['reminderSubject1', DEFAULT_REMINDER_SUBJECT_1, '第一次提醒電郵主旨模板（支援 {name}, {date}, {ref}, {days}, {sender}）'],
+    ['reminderBody1', DEFAULT_REMINDER_BODY_1, '第一次提醒電郵內文模板（支援 {name}, {date}, {ref}, {days}, {sender}）'],
+    ['reminderSubject2', DEFAULT_REMINDER_SUBJECT_2, '第二次提醒電郵主旨模板（支援 {name}, {date}, {ref}, {days}, {sender}）'],
+    ['reminderBody2', DEFAULT_REMINDER_BODY_2, '第二次提醒電郵內文模板（支援 {name}, {date}, {ref}, {days}, {sender}）'],
+    ['adminCcEmail', '', '【第二次追稿CC】管理員電郵地址（多個可用半形逗號分隔）'],
+    ['reminderOverrideEmail', '', '【選填】指定統一接收追稿的郵箱（留空則按 StaffEmails 寄給對應同工）'],
+    ['recent10ReportEmail', '', '【近10天總表彙報】每日 09:00 及 14:00 自動寄出「近 10 天交稿及出圖總表」的接收郵箱'],
+    ['senderFromEmail', '', '【選填】指定寄件人／回覆郵箱（需已在 Gmail「寄件者地址」完成別名驗證，否則自動設為 Reply-To）'],
+    ['notifyOnSubmit', 'false', '是否啟用同工交稿即時電郵通知（true / false）'],
+    ['submitNotifyEmail', '', '接收同工交稿即時通知的電郵地址（多個可用半形逗號分隔）'],
+    ['churchSenderName', '資訊部', '自動追稿與通知電郵寄件人顯示名稱及署名'],
+    ['bgFileId_Q1', '', '第一季 (1-3月) 固定底圖 Google Drive 檔案 ID（可於後台直接上傳）'],
+    ['bgFileId_Q2', '', '第二季 (4-6月) 固定底圖 Google Drive 檔案 ID（可於後台直接上傳）'],
+    ['bgFileId_Q3', '', '第三季 (7-9月) 固定底圖 Google Drive 檔案 ID（可於後台直接上傳）'],
+    ['bgFileId_Q4', '', '第四季 (10-12月) 固定底圖 Google Drive 檔案 ID（可於後台直接上傳）'],
+    ['maxChars', '50', '反思問題字數上限'],
+    ['textAlign', 'left', '文字對齊方式（left 靠左 / center 置中）'],
+    ['topRatio', '0.185', '「是日金句:」文字頂部起點比例'],
+    ['bottomRatio', '0.64', '文字底部安全線比例'],
+    ['sideMargin', '0.10', '左右留白比例'],
+    ['scriptureFont', 'Zen Maru Gothic', '經文與標題字體'],
+    ['reflectionFont', 'Zen Maru Gothic', '反思與署名字體'],
+    ['refFontSize', '30', '頂部讀經出處字體大小'],
+    ['bodyFontSize', '42', '金句內文字體大小'],
+    ['titleFontSize', '54', '反思大標題字體大小'],
+    ['reflFontSize', '38', '反思問題字體大小'],
+    ['authorFontSize', '28', '金句出處與同工署名字體大小'],
+    ['refFontWeight', '700', '經文出處粗幼'],
+    ['bodyFontWeight', '700', '經文內文粗幼'],
+    ['titleFontWeight', '900', '反思大標題粗幼'],
+    ['reflFontWeight', '700', '反思問題粗幼'],
+    ['authorFontWeight', '700', '同工署名粗幼'],
+    ['lineHeight', '1.52', '行距倍數'],
+    ['accentColor', '#C57068', '出處、標題與分隔線顏色'],
+    ['bodyColor', '#C57068', '經文內文與反思文字顏色'],
+    ['showCornerDate', 'true', '是否在右上角顯示日期（YYYY.MM.DD）'],
+    ['showVersion', 'false', '是否在金句咭上標註（新標點和合本）'],
+    ['showCornerAuthor', 'true', '是否在反思問題下方顯示同工署名']
+  ];
+
+  let cfgSheet = ss.getSheetByName(SHEET_CONFIG);
+  if (!cfgSheet) {
+    cfgSheet = ss.insertSheet(SHEET_CONFIG);
+    cfgSheet.appendRow(['key', 'value', 'description']);
+    cfgSheet.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#e2e8f0');
+    cfgSheet.setFrozenRows(1);
+    defaultConfigs.forEach(row => cfgSheet.appendRow(row));
+  } else {
+    const existingRows = cfgSheet.getDataRange().getValues();
+    const existingKeys = {};
+    for (let i = 1; i < existingRows.length; i++) {
+      const k = String(existingRows[i][0] || '').trim();
+      if (k) existingKeys[k] = true;
+    }
+    defaultConfigs.forEach(row => {
+      if (!existingKeys[row[0]]) {
+        cfgSheet.appendRow(row);
+      }
+    });
+  }
+
+  // 3. StaffEmails 分頁
+  let emailSheet = ss.getSheetByName(SHEET_STAFF_EMAILS);
+  if (!emailSheet) {
+    emailSheet = ss.insertSheet(SHEET_STAFF_EMAILS);
+    emailSheet.appendRow(['中文姓名', '電郵地址', '備註（選填）']);
+    emailSheet.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#e2e8f0');
+    emailSheet.setFrozenRows(1);
+    emailSheet.appendRow(['方啟源', 'fong@example.com', '示範列，請改為真實同工電郵']);
+    emailSheet.appendRow(['黃志明', 'wong@example.com', '示範列，請改為真實同工電郵']);
+  }
+}
+
+function formatDateCell_(val) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return String(val).trim().replace(/\//g, '-');
+}
+
+function getConfigMap_(includeSecret) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_CONFIG);
+  if (!sheet) {
+    setupSheets();
+    sheet = ss.getSheetByName(SHEET_CONFIG);
+  }
+  const values = sheet.getDataRange().getValues();
+  const map = {};
+  for (let i = 1; i < values.length; i++) {
+    const k = String(values[i][0] || '').trim();
+    const v = String(values[i][1] || '').trim();
+    if (!k) continue;
+    if (k === 'adminPin' && !includeSecret) continue;
+    map[k] = v;
+  }
+  return map;
+}
+
+function verifyAdminPin(pin) {
+  return true;
+}
+
+function getInitialData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_RECORDS);
+  if (!sheet) {
+    setupSheets();
+    sheet = ss.getSheetByName(SHEET_RECORDS);
+  }
+
+  const rows = sheet.getDataRange().getValues();
+  const records = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r[0] && !r[1]) continue;
+    records.push({
+      id: String(r[0] || `row_${i}`),
+      date: formatDateCell_(r[1]),
+      assignedStaff: String(r[2] || ''),
+      staffName: String(r[3] || ''),
+      staffTitle: String(r[4] || '傳道'),
+      scriptureRef: String(r[5] || ''),
+      scriptureText: String(r[6] || ''),
+      reflection: String(r[7] || ''),
+      status: String(r[8] || '未交'),
+      updatedAt: String(r[9] || ''),
+      imageUrl: String(r[10] || ''),
+      themeTitle: String(r[11] || ''),
+      cardScriptureText: String(r[12] || ''),
+      cardScriptureRef: String(r[13] || '')
+    });
+  }
+
+  records.sort((a, b) => a.date.localeCompare(b.date));
+  const config = getConfigMap_(false);
+  const triggers = ScriptApp.getProjectTriggers();
+  config.autoReminderActive = String(triggers.some(t => t.getHandlerFunction() === 'sendDailyReminders'));
+  config.recent10ReportActive = String(triggers.some(t => t.getHandlerFunction() === 'sendRecent10DaysSummaryReport'));
+  return { records: records, config: config };
+}
+
+function saveConfigServer(pin, newConfig) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_CONFIG);
+  if (!sheet) {
+    setupSheets();
+    sheet = ss.getSheetByName(SHEET_CONFIG);
+  }
+  const data = sheet.getDataRange().getValues();
+  const rowMap = {};
+  for (let i = 1; i < data.length; i++) {
+    const k = String(data[i][0] || '').trim();
+    if (k) rowMap[k] = i + 1;
+  }
+
+  const skipKeys = { autoReminderActive: true, recent10ReportActive: true };
+  Object.keys(newConfig || {}).forEach(k => {
+    if (skipKeys[k]) return;
+    const rawVal = (newConfig[k] !== undefined && newConfig[k] !== null) ? newConfig[k] : '';
+    const val = String(rawVal);
+    if (rowMap[k]) {
+      sheet.getRange(rowMap[k], 2).setValue(val);
+    } else {
+      sheet.appendRow([k, val, '']);
+    }
+  });
+  SpreadsheetApp.flush();
+  return getInitialData().config;
+}
+
+function getQuarterBackgroundDataUrl(quarterKey) {
+  const cfg = getConfigMap_(false);
+  const fileId = cfg[`bgFileId_${quarterKey}`];
+  if (!fileId) return '';
+  try {
+    const file = DriveApp.getFileById(fileId.trim());
+    const blob = file.getBlob();
+    const mime = blob.getContentType() || 'image/jpeg';
+    const base64 = Utilities.base64Encode(blob.getBytes());
+    return `data:${mime};base64,${base64}`;
+  } catch (err) {
+    return '';
+  }
+}
+
+function uploadQuarterBackgroundServer(pin, quarterKey, dataUrl) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  if (!['Q1', 'Q2', 'Q3', 'Q4'].includes(quarterKey)) {
+    throw new Error('無效的季度代碼：' + quarterKey);
+  }
+
+  const parts = String(dataUrl || '').split(',');
+  if (parts.length < 2) throw new Error('圖片資料格式無效');
+  const mimeMatch = parts[0].match(/data:(image\/[a-zA-Z0-9.+-]+);base64/);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  const ext = mimeType.indexOf('png') !== -1 ? 'png' : 'jpg';
+  const bytes = Utilities.base64Decode(parts[1]);
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ssFile = DriveApp.getFileById(ss.getId());
+  const parents = ssFile.getParents();
+  const parentFolder = parents.hasNext() ? parents.next() : DriveApp.getRootFolder();
+
+  let bgFolder;
+  const subFolders = parentFolder.getFoldersByName('季度背景底圖');
+  if (subFolders.hasNext()) {
+    bgFolder = subFolders.next();
+  } else {
+    bgFolder = parentFolder.createFolder('季度背景底圖');
+  }
+
+  const fileName = `背景底圖_${quarterKey}.${ext}`;
+  const oldFiles = bgFolder.getFilesByName(fileName);
+  while (oldFiles.hasNext()) {
+    oldFiles.next().setTrashed(true);
+  }
+
+  const blob = Utilities.newBlob(bytes, mimeType, fileName);
+  const newFile = bgFolder.createFile(blob);
+  const fileId = newFile.getId();
+
+  const updateObj = {};
+  updateObj[`bgFileId_${quarterKey}`] = fileId;
+  saveConfigServer(pin, updateObj);
+
+  return { quarterKey: quarterKey, fileId: fileId, fileName: fileName };
+}
+
+function clearQuarterBackgroundServer(pin, quarterKey) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  if (!['Q1', 'Q2', 'Q3', 'Q4'].includes(quarterKey)) {
+    throw new Error('無效的季度代碼：' + quarterKey);
+  }
+  const updateObj = {};
+  updateObj[`bgFileId_${quarterKey}`] = '';
+  saveConfigServer(pin, updateObj);
+  return { quarterKey: quarterKey, cleared: true };
+}
+
+function submitStaffReflectionServer(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(SHEET_RECORDS);
+    const data = sheet.getDataRange().getValues();
+    const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]) === String(payload.id)) {
+        const rowNum = i + 1;
+        const recordId = String(data[i][0]).trim();
+        const dateStr = formatDateCell_(data[i][1]);
+        const assignedStaff = String(data[i][2] || '').trim();
+        const scriptureRef = String(data[i][5] || '').trim();
+        const cleanStaffName = String(payload.staffName || '').trim();
+        const cleanStaffTitle = String(payload.staffTitle || '傳道').trim();
+        const cleanReflection = String(payload.reflection || '').trim();
+        const cleanThemeTitle = String(payload.themeTitle || '').trim();
+        const cleanCardScripture = String(payload.cardScriptureText || '').trim();
+        const cleanCardScriptureRef = String(payload.cardScriptureRef || '').trim();
+
+        sheet.getRange(rowNum, 4).setValue(cleanStaffName);
+        sheet.getRange(rowNum, 5).setValue(cleanStaffTitle);
+        if (!String(data[i][6] || '').trim() && payload.scriptureText) {
+          sheet.getRange(rowNum, 7).setValue(String(payload.scriptureText).trim());
+        }
+        sheet.getRange(rowNum, 8).setValue(cleanReflection);
+        sheet.getRange(rowNum, 9).setValue('已交');
+        sheet.getRange(rowNum, 10).setValue(nowStr);
+        sheet.getRange(rowNum, 12).setValue(cleanThemeTitle);
+        sheet.getRange(rowNum, 13).setValue(cleanCardScripture);
+        sheet.getRange(rowNum, 14).setValue(cleanCardScriptureRef);
+        SpreadsheetApp.flush();
+
+        sendSubmissionNotificationEmail_({
+          id: recordId,
+          date: dateStr,
+          assignedStaff: assignedStaff,
+          staffName: cleanStaffName,
+          staffTitle: cleanStaffTitle,
+          scriptureRef: scriptureRef,
+          themeTitle: cleanThemeTitle,
+          reflection: cleanReflection,
+          updatedAt: nowStr
+        });
+        break;
+      }
+    }
+    return getInitialData();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveAdminRecordServer(pin, updated) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_RECORDS);
+  const data = sheet.getDataRange().getValues();
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(updated.id)) {
+      const rowNum = i + 1;
+      sheet.getRange(rowNum, 2).setValue(String(updated.date || ''));
+      sheet.getRange(rowNum, 4).setValue(String(updated.staffName || ''));
+      sheet.getRange(rowNum, 5).setValue(String(updated.staffTitle || '傳道'));
+      sheet.getRange(rowNum, 6).setValue(String(updated.scriptureRef || ''));
+      sheet.getRange(rowNum, 7).setValue(String(updated.scriptureText || ''));
+      sheet.getRange(rowNum, 8).setValue(String(updated.reflection || ''));
+      sheet.getRange(rowNum, 9).setValue(String(updated.status || '已校對'));
+      sheet.getRange(rowNum, 10).setValue(nowStr);
+      sheet.getRange(rowNum, 12).setValue(String(updated.themeTitle || ''));
+      sheet.getRange(rowNum, 13).setValue(String(updated.scriptureText || ''));
+      sheet.getRange(rowNum, 14).setValue(String(updated.cardScriptureRef || ''));
+      SpreadsheetApp.flush();
+      break;
+    }
+  }
+  return getInitialData();
+}
+
+function deleteRecordServer(pin, id) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_RECORDS);
+  const data = sheet.getDataRange().getValues();
+  for (let i = data.length - 1; i >= 1; i--) {
+    if (String(data[i][0]) === String(id)) {
+      sheet.deleteRow(i + 1);
+      break;
+    }
+  }
+  SpreadsheetApp.flush();
+  return getInitialData();
+}
+
+function bulkImportServer(pin, rows, strategy) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_RECORDS);
+  const existing = sheet.getDataRange().getValues();
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+
+  const dateRowMap = {};
+  for (let i = 1; i < existing.length; i++) {
+    const dStr = formatDateCell_(existing[i][1]);
+    if (dStr) dateRowMap[dStr] = { rowNum: i + 1, rowData: existing[i] };
+  }
+
+  rows.forEach((r, idx) => {
+    const dStr = formatDateCell_(r.date);
+    if (!dStr) return;
+    if (strategy === 'merge' && dateRowMap[dStr]) {
+      const info = dateRowMap[dStr];
+      const hasSubmitted = String(info.rowData[7] || '').trim() !== '' && String(info.rowData[8] || '') !== '未交';
+      if (r.assignedStaff) sheet.getRange(info.rowNum, 3).setValue(r.assignedStaff);
+      sheet.getRange(info.rowNum, 6).setValue(r.scriptureRef || '');
+      if (r.scriptureText) sheet.getRange(info.rowNum, 7).setValue(r.scriptureText);
+      if (r.themeTitle) sheet.getRange(info.rowNum, 12).setValue(r.themeTitle);
+      if (r.cardScriptureRef) sheet.getRange(info.rowNum, 14).setValue(r.cardScriptureRef);
+      if (!hasSubmitted) {
+        sheet.getRange(info.rowNum, 4).setValue(r.staffName || '');
+        sheet.getRange(info.rowNum, 5).setValue(r.staffTitle || '傳道');
+        if (r.reflection) {
+          sheet.getRange(info.rowNum, 8).setValue(r.reflection);
+          sheet.getRange(info.rowNum, 9).setValue('已交');
+        }
+      }
+      sheet.getRange(info.rowNum, 10).setValue(nowStr);
+    } else {
+      const compactDateId = dStr.replace(/-/g, '');
+      const newId = dateRowMap[dStr] ? `${compactDateId}_${idx + 1}` : compactDateId;
+      const status = r.reflection ? '已交' : '未交';
+      sheet.appendRow([
+        newId, dStr, r.assignedStaff || '', r.staffName || '', r.staffTitle || '傳道',
+        r.scriptureRef || '', r.scriptureText || '', r.reflection || '', status, nowStr, '',
+        r.themeTitle || '', '', r.cardScriptureRef || ''
+      ]);
+    }
+  });
+  SpreadsheetApp.flush();
+  return getInitialData();
+}
+
+function saveGeneratedImageToDrive(pin, payload) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  const cfg = getConfigMap_(false);
+  const folderId = String(cfg.outputFolderId || '').trim();
+  if (!folderId) throw new Error('請先在 Google Sheet 的 Config 分頁填入 outputFolderId（已生成金句咭資料夾 ID）。');
+
+  const folder = DriveApp.getFolderById(folderId);
+  const base64Data = String(payload.dataUrl || '').split(',')[1];
+  if (!base64Data) throw new Error('圖片資料無效');
+
+  const safeRef = String(payload.scriptureRef || '金句').replace(/[\\/:*?"<>|]/g, '');
+  const fileName = `${payload.date}_${safeRef}.jpg`;
+  const blob = Utilities.newBlob(Utilities.base64Decode(base64Data), 'image/jpeg', fileName);
+
+  const existingFiles = folder.getFilesByName(fileName);
+  while (existingFiles.hasNext()) {
+    existingFiles.next().setTrashed(true);
+  }
+
+  const file = folder.createFile(blob);
+  const fileUrl = file.getUrl();
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_RECORDS);
+  const data = sheet.getDataRange().getValues();
+  const nowStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(payload.id)) {
+      const rowNum = i + 1;
+      sheet.getRange(rowNum, 4).setValue(String(payload.staffName || ''));
+      sheet.getRange(rowNum, 5).setValue(String(payload.staffTitle || '傳道'));
+      sheet.getRange(rowNum, 6).setValue(String(payload.scriptureRef || ''));
+      sheet.getRange(rowNum, 7).setValue(String(payload.scriptureText || ''));
+      sheet.getRange(rowNum, 8).setValue(String(payload.reflection || ''));
+      sheet.getRange(rowNum, 9).setValue('已出圖');
+      sheet.getRange(rowNum, 10).setValue(nowStr);
+      sheet.getRange(rowNum, 11).setValue(fileUrl);
+      sheet.getRange(rowNum, 12).setValue(String(payload.themeTitle || ''));
+      sheet.getRange(rowNum, 13).setValue(String(payload.scriptureText || ''));
+      sheet.getRange(rowNum, 14).setValue(String(payload.cardScriptureRef || ''));
+      SpreadsheetApp.flush();
+      break;
+    }
+  }
+
+  return { folderName: folder.getName(), fileName: fileName, fileUrl: fileUrl };
+}
+
+/* ==================== 聖經和合本經文抓取（自動列節數） ==================== */
+function fetchBibleVerseServer(refStr) {
+  const bookMap = [
+    ['創世記', 1], ['創世紀', 1], ['創', 1], ['出埃及記', 2], ['出', 2], ['利未記', 3], ['利', 3],
+    ['民數記', 4], ['民', 4], ['申命記', 5], ['申', 5], ['約書亞記', 6], ['書', 6], ['士師記', 7], ['士', 7],
+    ['路得記', 8], ['得', 8], ['撒母耳記上', 9], ['撒上', 9], ['撒母耳記下', 10], ['撒下', 10],
+    ['列王紀上', 11], ['列王記上', 11], ['王上', 11], ['列王紀下', 12], ['列王記下', 12], ['王下', 12],
+    ['歷代志上', 13], ['歷代誌上', 13], ['代上', 13], ['歷代志下', 14], ['歷代誌下', 14], ['代下', 14],
+    ['以斯拉記', 15], ['拉', 15], ['尼希米記', 16], ['尼', 16], ['以斯帖記', 17], ['斯', 17],
+    ['約伯記', 18], ['伯', 18], ['詩篇', 19], ['詩', 19], ['箴言', 20], ['箴', 20],
+    ['傳道書', 21], ['傳', 21], ['雅歌', 22], ['歌', 22], ['以賽亞書', 23], ['賽', 23],
+    ['耶利米書', 24], ['耶', 24], ['耶利米哀歌', 25], ['哀', 25], ['以西結書', 26], ['結', 26],
+    ['但以理書', 27], ['但', 27], ['何西阿書', 28], ['何', 28], ['約珥書', 29], ['珥', 29],
+    ['阿摩司書', 30], ['摩', 30], ['俄巴底亞書', 31], ['俄', 31], ['約拿書', 32], ['拿', 32],
+    ['彌迦書', 33], ['彌', 33], ['那鴻書', 34], ['鴻', 34], ['哈巴谷書', 35], ['哈', 35],
+    ['西番雅書', 36], ['番', 36], ['哈該書', 37], ['該', 37], ['撒迦利亞書', 38], ['亞', 38],
+    ['瑪拉基書', 39], ['瑪', 39], ['馬太福音', 40], ['太', 40], ['馬可福音', 41], ['可', 41],
+    ['路加福音', 42], ['路', 42], ['約翰福音', 43], ['約', 43], ['使徒行傳', 44], ['徒', 44],
+    ['羅馬書', 45], ['羅', 45], ['哥林多前書', 46], ['林前', 46], ['哥林多後書', 47], ['林後', 47],
+    ['加拉太書', 48], ['加', 48], ['以弗所書', 49], ['弗', 49], ['腓立比書', 50], ['腓', 50],
+    ['歌羅西書', 51], ['西', 51], ['帖撒羅尼迦前書', 52], ['帖前', 52], ['帖撒羅尼迦後書', 53], ['帖後', 53],
+    ['提摩太前書', 54], ['提前', 54], ['提摩太後書', 55], ['提後', 55], ['提多書', 56], ['多', 56],
+    ['腓利門書', 57], ['門', 57], ['希伯來書', 58], ['來', 58], ['雅各書', 59], ['雅', 59],
+    ['彼得前書', 60], ['彼前', 60], ['彼得後書', 61], ['彼後', 61],
+    ['約翰一書', 62], ['約翰壹書', 62], ['約一', 62], ['約翰二書', 63], ['約翰貳書', 63], ['約二', 63],
+    ['約翰三書', 64], ['約翰參書', 64], ['約三', 64], ['猶大書', 65], ['猶', 65], ['啟示錄', 66], ['啟', 66]
+  ];
+
+  const cleaned = String(refStr || '').trim().replace(/[：]/g, ':').replace(/[－—–~～至]/g, '-');
+  const m = cleaned.match(/^([\u4e00-\u9fff]+)\s*(\d+)(?:\s*:\s*([\d,\-\s]+))?$/);
+  if (!m) throw new Error('請使用如「約3:1-16」或「詩篇 23:1-3」的格式。');
+
+  const bookName = m[1].trim();
+  const chap = Number(m[2]);
+  const secStr = m[3] ? m[3].replace(/\s+/g, '') : '';
+  const found = bookMap.find(b => b[0] === bookName);
+  if (!found) throw new Error('未能辨識書卷名稱：' + bookName);
+
+  const resp = UrlFetchApp.fetch(`https://bolls.life/get-text/CUV/${found[1]}/${chap}/`, { muteHttpExceptions: true });
+  const list = JSON.parse(resp.getContentText());
+
+  let matchedItems = [];
+  if (secStr) {
+    const verses = [];
+    secStr.split(',').forEach(part => {
+      if (part.includes('-')) {
+        const [s, e] = part.split('-').map(Number);
+        for (let v = s; v <= e; v++) verses.push(v);
+      } else {
+        const v = Number(part);
+        if (v) verses.push(v);
+      }
+    });
+    matchedItems = verses
+      .map(v => list.find(item => Number(item.verse) === v))
+      .filter(Boolean);
+  } else {
+    matchedItems = Array.isArray(list) ? list : [];
+  }
+
+  const text = matchedItems
+    .map(item => {
+      const cleanVerse = String(item.text || '').replace(/<[^>]+>/g, '').replace(/\s+/g, '').replace(/上帝/g, '神');
+      return `${item.verse} ${cleanVerse}`;
+    })
+    .join('\n');
+
+  if (!text) throw new Error('找不到對應節數的經文內容。');
+  return text;
+}
+
+/* ==================== 自動電郵追稿與定時彙報 ==================== */
+function escapeHtmlServer_(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function applyTemplateVars_(templateStr, vars) {
+  return String(templateStr || '')
+    .replace(/\{name\}/g, vars.name || '')
+    .replace(/\{date\}/g, vars.date || '')
+    .replace(/\{ref\}/g, vars.ref || '')
+    .replace(/\{days\}/g, String(vars.days !== undefined ? vars.days : ''))
+    .replace(/\{sender\}/g, vars.sender || '');
+}
+
+function sendEmailWithSender_(to, subject, htmlBody, ccEmail) {
+  const cfg = getConfigMap_(false);
+  const senderName = cfg.churchSenderName || '資訊部';
+  const senderFrom = String(cfg.senderFromEmail || '').trim();
+  const options = { name: senderName, htmlBody: htmlBody };
+  if (ccEmail) options.cc = ccEmail;
+
+  if (senderFrom) {
+    try {
+      const aliases = GmailApp.getAliases();
+      if (aliases.indexOf(senderFrom) !== -1) {
+        options.from = senderFrom;
+      } else {
+        options.replyTo = senderFrom;
+      }
+    } catch (e) {
+      options.replyTo = senderFrom;
+    }
+  }
+  GmailApp.sendEmail(to, subject, '請使用支援 HTML 的郵件程式檢視此通知。', options);
+}
+
+function sendSubmissionNotificationEmail_(info) {
+  const cfg = getConfigMap_(false);
+  if (String(cfg.notifyOnSubmit || 'false') !== 'true') return;
+  const to = String(cfg.submitNotifyEmail || cfg.adminCcEmail || '').trim();
+  if (!to) return;
+
+  const fullStaff = `${info.staffName}${info.staffTitle}`;
+  const changedNote = (info.assignedStaff && info.assignedStaff !== fullStaff)
+    ? `（🔄 原訂：${info.assignedStaff}）` : '';
+  const baseUrl = String(cfg.webAppUrl || '').trim().split('?')[0];
+  const adminUrl = baseUrl
+    ? `${baseUrl}?mode=admin${info.id ? `&id=${encodeURIComponent(info.id)}` : ''}`
+    : '';
+
+  const html = `
+    <div style="font-family:sans-serif;line-height:1.6;color:#1e293b;">
+      <h3 style="color:#1e4620;">✅ 同工已提交「樂享聖言」反思問題</h3>
+      <p><strong>日期：</strong>${info.date}<br/>
+         <strong>執筆同工：</strong>${fullStaff} ${changedNote}<br/>
+         <strong>經文：</strong>${info.scriptureRef}<br/>
+         <strong>標題：</strong>${info.themeTitle || '反思：與你的生命有何關係？'}</p>
+      <div style="background:#f0fdf4;border-left:4px solid #1e4620;padding:10px 14px;margin:10px 0;">
+        ${String(info.reflection || '').replace(/\n/g, '<br/>')}
+      </div>
+      ${adminUrl ? `<p><a href="${adminUrl}" style="display:inline-block;background:#1e4620;color:#fff;padding:10px 16px;text-decoration:none;border-radius:8px;font-weight:bold;">☁️ 立即前往後台校對並生成圖片</a></p>` : ''}
+    </div>
+  `;
+  sendEmailWithSender_(to, `【樂享聖言交稿通知】${info.date}（${fullStaff}）`, html, '');
+}
+
+function toggleDailyReminderTriggerServer(pin, enable, emailOpts) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  let d1 = 10;
+  let d2 = 3;
+  if (emailOpts && typeof emailOpts === 'object') {
+    const toSave = {};
+    if (emailOpts.reminderDays1 !== undefined) {
+      d1 = Math.max(0, parseInt(emailOpts.reminderDays1, 10) || 0);
+      toSave.reminderDays1 = d1 > 0 ? String(d1) : '';
+    }
+    if (emailOpts.reminderDays2 !== undefined) {
+      d2 = Math.max(0, parseInt(emailOpts.reminderDays2, 10) || 0);
+      toSave.reminderDays2 = d2 > 0 ? String(d2) : '';
+    }
+    if (emailOpts.senderFromEmail !== undefined) toSave.senderFromEmail = String(emailOpts.senderFromEmail || '').trim();
+    if (emailOpts.reminderOverrideEmail !== undefined) toSave.reminderOverrideEmail = String(emailOpts.reminderOverrideEmail || '').trim();
+    if (emailOpts.adminCcEmail !== undefined) toSave.adminCcEmail = String(emailOpts.adminCcEmail || '').trim();
+    if (emailOpts.reminderSubject1 !== undefined) toSave.reminderSubject1 = String(emailOpts.reminderSubject1 || '').trim() || DEFAULT_REMINDER_SUBJECT_1;
+    if (emailOpts.reminderBody1 !== undefined) toSave.reminderBody1 = String(emailOpts.reminderBody1 || '').trim() || DEFAULT_REMINDER_BODY_1;
+    if (emailOpts.reminderSubject2 !== undefined) toSave.reminderSubject2 = String(emailOpts.reminderSubject2 || '').trim() || DEFAULT_REMINDER_SUBJECT_2;
+    if (emailOpts.reminderBody2 !== undefined) toSave.reminderBody2 = String(emailOpts.reminderBody2 || '').trim() || DEFAULT_REMINDER_BODY_2;
+    if (Object.keys(toSave).length > 0) saveConfigServer(pin, toSave);
+  }
+
+  ScriptApp.getProjectTriggers().forEach(t => {
+    if (t.getHandlerFunction() === 'sendDailyReminders') ScriptApp.deleteTrigger(t);
+  });
+
+  if (enable) {
+    ScriptApp.newTrigger('sendDailyReminders').timeBased().everyDays(1).atHour(9).create();
+    const parts = [];
+    if (d1 > 0) parts.push(`${d1} 天前`);
+    if (d2 > 0) parts.push(`${d2} 天前`);
+    const label = parts.length > 0 ? parts.join('及 ') : '自訂天數';
+    return { active: true, message: `✅ 已開啟「${label}電郵追稿」（每日 09:00 自動執行）！` };
+  }
+  return { active: false, message: '🔕 已關閉「自動電郵追稿」排程。' };
+}
+
+function sendDailyReminders() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfg = getConfigMap_(false);
+  const recSheet = ss.getSheetByName(SHEET_RECORDS);
+  const emailSheet = ss.getSheetByName(SHEET_STAFF_EMAILS);
+  if (!recSheet) return;
+
+  const days1 = parseInt(cfg.reminderDays1 !== undefined ? cfg.reminderDays1 : '10', 10) || 0;
+  const days2 = parseInt(cfg.reminderDays2 !== undefined ? cfg.reminderDays2 : '3', 10) || 0;
+  if (days1 <= 0 && days2 <= 0) return;
+
+  const staffEmailMap = {};
+  if (emailSheet) {
+    const eRows = emailSheet.getDataRange().getValues();
+    for (let i = 1; i < eRows.length; i++) {
+      const name = String(eRows[i][0] || '').trim().replace(/(傳道|牧師)$/, '');
+      const mail = String(eRows[i][1] || '').trim();
+      if (name && mail) staffEmailMap[name] = mail;
+    }
+  }
+
+  const tz = Session.getScriptTimeZone();
+  const now = new Date();
+  const targetDate1 = days1 > 0
+    ? Utilities.formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days1), tz, 'yyyy-MM-dd')
+    : '';
+  const targetDate2 = days2 > 0
+    ? Utilities.formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days2), tz, 'yyyy-MM-dd')
+    : '';
+
+  const rows = recSheet.getDataRange().getValues();
+  const overrideEmail = String(cfg.reminderOverrideEmail || '').trim();
+  const adminCc = String(cfg.adminCcEmail || '').trim();
+  const baseUrl = String(cfg.webAppUrl || '').trim();
+  const senderName = cfg.churchSenderName || '資訊部';
+
+  for (let i = 1; i < rows.length; i++) {
+    const status = String(rows[i][8] || '').trim();
+    if (status !== '未交') continue;
+    const dateStr = formatDateCell_(rows[i][1]);
+
+    let matchedDays = 0;
+    let isSecondUrgent = false;
+    if (targetDate2 && dateStr === targetDate2) {
+      matchedDays = days2;
+      isSecondUrgent = true;
+    } else if (targetDate1 && dateStr === targetDate1) {
+      matchedDays = days1;
+      isSecondUrgent = false;
+    } else {
+      continue;
+    }
+
+    const rawName = String(rows[i][3] || rows[i][2] || '').trim();
+    const cleanName = rawName.replace(/(傳道|牧師)$/, '');
+    const scriptureRef = String(rows[i][5] || '').trim();
+    const recipient = overrideEmail || staffEmailMap[cleanName] || adminCc;
+    if (!recipient) continue;
+
+    const vars = {
+      name: rawName || '同工',
+      date: dateStr,
+      ref: scriptureRef,
+      days: matchedDays,
+      sender: senderName
     };
 
-    const MOCK_PREVIEW_CONFIG = {
-      maxChars: '50',
-      notifyOnSubmit: 'false',
-      submitNotifyEmail: '',
-      reminderDays1: '10',
-      reminderDays2: '3',
-      reminderSubject1: DEFAULT_REMINDER_SUBJECT_1,
-      reminderBody1: DEFAULT_REMINDER_BODY_1,
-      reminderSubject2: DEFAULT_REMINDER_SUBJECT_2,
-      reminderBody2: DEFAULT_REMINDER_BODY_2,
-      senderFromEmail: '',
-      adminCcEmail: '',
-      reminderOverrideEmail: '',
-      autoReminderActive: 'false',
-      recent10ReportEmail: '',
-      recent10ReportActive: 'false',
-      bgFileId_Q1: '',
-      bgFileId_Q2: '',
-      bgFileId_Q3: '',
-      bgFileId_Q4: '',
-      ...BOSS_SAMPLE_STYLE
-    };
-
-    const MOCK_PREVIEW_RECORDS = [
-      {
-        id: '20270101',
-        date: '2027-01-01',
-        assignedStaff: '方啟源傳道',
-        staffName: '方啟源',
-        staffTitle: '傳道',
-        scriptureRef: '約3:1-16',
-        cardScriptureRef: '約3:16',
-        scriptureText: '15 叫一切信他的都得永生。\n16 神愛世人，甚至將他的獨生子賜給他們，叫一切信他的，不至滅亡，反得永生。',
-        cardScriptureText: '神愛世人，甚至將他的獨生子賜給他們，叫一切信他的，不至滅亡，反得永生。',
-        themeTitle: '反思：與你的生命有何關係？',
-        reflection: '神將獨生子賜給你，對你的生命有何改變？\n你會如何與人分享此訊息？',
-        status: '已交',
-        updatedAt: '2026-12-15 10:20',
-        imageUrl: ''
-      },
-      {
-        id: '20270104',
-        date: '2027-01-04',
-        assignedStaff: '方啟源傳道',
-        staffName: '方啟源',
-        staffTitle: '傳道',
-        scriptureRef: '箴言 3:5-6',
-        cardScriptureRef: '箴3:5-6',
-        scriptureText: '5 你要專心仰賴耶和華，不可倚靠自己的聰明，\n6 在你一切所行的事上都要認定他，他必指引你的路。',
-        cardScriptureText: '',
-        themeTitle: '',
-        reflection: '',
-        status: '未交',
-        updatedAt: '',
-        imageUrl: ''
-      }
-    ];
-
-    let adminPinSession = '';
-    let records = [];
-    let config = {};
-    let savedServerConfigSnapshot = {};
-    let selectedStaffRecordId = null;
-    let selectedAdminRecordId = INITIAL_TARGET_ID || null;
-    const quarterBgCache = { Q1: null, Q2: null, Q3: null, Q4: null };
-    const quarterBgDataUrls = { Q1: '', Q2: '', Q3: '', Q4: '' };
-
-    const BOOK_ABBR_PAIRS = [
-      ['創世記', '創'], ['創世紀', '創'], ['出埃及記', '出'], ['利未記', '利'],
-      ['民數記', '民'], ['申命記', '申'], ['約書亞記', '書'], ['士師記', '士'],
-      ['路得記', '得'], ['撒母耳記上', '撒上'], ['撒母耳記下', '撒下'],
-      ['列王紀上', '王上'], ['列王記上', '王上'], ['列王紀下', '王下'], ['列王記下', '王下'],
-      ['歷代志上', '代上'], ['歷代誌上', '代上'], ['歷代志下', '代下'], ['歷代誌下', '代下'],
-      ['以斯拉記', '拉'], ['尼希米記', '尼'], ['以斯帖記', '斯'], ['約伯記', '伯'],
-      ['詩篇', '詩'], ['箴言', '箴'], ['傳道書', '傳'], ['雅歌', '歌'],
-      ['以賽亞書', '賽'], ['耶利米哀歌', '哀'], ['耶利米書', '耶'], ['以西結書', '結'],
-      ['但以理書', '但'], ['何西阿書', '何'], ['約珥書', '珥'], ['阿摩司書', '摩'],
-      ['俄巴底亞書', '俄'], ['約拿書', '拿'], ['彌迦書', '彌'], ['那鴻書', '鴻'],
-      ['哈巴谷書', '哈'], ['西番雅書', '番'], ['哈該書', '該'], ['撒迦利亞書', '亞'],
-      ['瑪拉基書', '瑪'], ['馬太福音', '太'], ['馬可福音', '可'], ['路加福音', '路'],
-      ['約翰福音', '約'], ['使徒行傳', '徒'], ['羅馬書', '羅'],
-      ['哥林多前書', '林前'], ['哥林多後書', '林後'], ['加拉太書', '加'], ['以弗所書', '弗'],
-      ['腓立比書', '腓'], ['歌羅西書', '西'], ['帖撒羅尼迦前書', '帖前'], ['帖撒羅尼迦後書', '帖後'],
-      ['提摩太前書', '提前'], ['提摩太後書', '提後'], ['提多書', '多'], ['腓利門書', '門'],
-      ['希伯來書', '來'], ['雅各書', '雅'], ['彼得前書', '彼前'], ['彼得後書', '彼後'],
-      ['約翰一書', '約一'], ['約翰壹書', '約一'], ['約翰二書', '約二'], ['約翰貳書', '約二'],
-      ['約翰三書', '約三'], ['約翰參書', '約三'], ['猶大書', '猶'], ['啟示錄', '啟']
-    ].sort((a, b) => b[0].length - a[0].length);
-
-    function formatScriptureRefShort(refStr) {
-      const raw = String(refStr || '').trim();
-      if (!raw) return '';
-      for (let i = 0; i < BOOK_ABBR_PAIRS.length; i++) {
-        const [full, abbr] = BOOK_ABBR_PAIRS[i];
-        if (raw.startsWith(full)) {
-          const rest = raw.slice(full.length).trim();
-          return rest ? `${abbr} ${rest}` : abbr;
-        }
-      }
-      return raw;
-    }
-
-    function formatScriptureRefCompact(refStr) {
-      return formatScriptureRefShort(refStr).replace(/\s+/g, '');
-    }
-
-    function formatDotDate(dateStr) {
-      const m = String(dateStr || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-      if (m) {
-        const mm = String(Number(m[2])).padStart(2, '0');
-        const dd = String(Number(m[3])).padStart(2, '0');
-        return `${m[1]}.${mm}.${dd}`;
-      }
-      return String(dateStr || '').replace(/-/g, '.');
-    }
-
-    function stripVerseNumbers(text) {
-      return String(text || '')
-        .split(/\r?\n/)
-        .map(line => line.replace(/^\s*\d+[\.\、\s]+/, '').trim())
-        .filter(Boolean)
-        .join('');
-    }
-
-    function truncateScripture50(text) {
-      const clean = String(text || '').trim();
-      if (clean.length <= MAX_SCRIPTURE_CHARS) return clean;
-      return clean.slice(0, MAX_SCRIPTURE_CHARS - 1) + '…';
-    }
-
-    function stripReflectionPrefix(raw) {
-      return String(raw || '')
-        .trim()
-        .replace(/^反思\s*[:：]\s*/, '')
-        .slice(0, MAX_TITLE_CHARS);
-    }
-
-    function formatReflectionHeading(raw) {
-      const body = stripReflectionPrefix(raw) || DEFAULT_REFLECTION_BODY;
-      return DEFAULT_REFLECTION_PREFIX + body;
-    }
-
-    window.onload = async function () {
-      try { await document.fonts.ready; } catch (e) {}
-
-      if (!IS_GAS_ENV) {
-        const previewBtn = document.getElementById('previewModeToggleBtn');
-        if (previewBtn) previewBtn.classList.remove('hidden');
-      } else if (INITIAL_MODE === 'admin') {
-        const headerBtn = document.getElementById('headerAdminLoginBtn');
-        if (headerBtn) headerBtn.classList.remove('hidden');
-      }
-
-      await reloadFromServer();
-      document.getElementById('mainAppContainer').classList.remove('hidden');
-      if (activeMode === 'admin') {
-        enterAdminModeUI();
-      } else {
-        enterStaffModeUI();
-      }
-    };
-
-    function enterAdminModeUI() {
-      activeMode = 'admin';
-      document.getElementById('adminLoginGate').classList.add('hidden');
-      document.getElementById('staffView').classList.add('hidden');
-      document.getElementById('adminView').classList.remove('hidden');
-      document.getElementById('dashQuarterFilter').classList.remove('hidden');
-      document.getElementById('dashStatusFilter').classList.add('hidden');
-      const headerBtn = document.getElementById('headerAdminLoginBtn');
-      if (headerBtn) headerBtn.textContent = '✍️ 返回同工填寫端';
-      const previewBtn = document.getElementById('previewModeToggleBtn');
-      if (previewBtn) previewBtn.textContent = '✍️ 返回同工填寫端（預覽）';
-      syncConfigInputs();
-      renderQuarterBgGrid();
-      renderProgressDashboard();
-      renderAdminList();
-      if (records.length > 0) selectAdminRecord(selectedAdminRecordId || records[0].id);
-    }
-
-    function enterStaffModeUI() {
-      activeMode = 'staff';
-      document.getElementById('adminLoginGate').classList.add('hidden');
-      document.getElementById('adminView').classList.add('hidden');
-      document.getElementById('staffView').classList.remove('hidden');
-      document.getElementById('dashQuarterFilter').classList.add('hidden');
-      document.getElementById('dashStatusFilter').classList.remove('hidden');
-      const headerBtn = document.getElementById('headerAdminLoginBtn');
-      if (headerBtn) headerBtn.textContent = '🛠️ 行政後台';
-      const previewBtn = document.getElementById('previewModeToggleBtn');
-      if (previewBtn) previewBtn.textContent = '🛠️ 進入行政後台（設定追稿電郵）';
-      refreshStaffSwitcher();
-      renderProgressDashboard();
-    }
-
-    function toggleAdminModeDirect() {
-      if (activeMode === 'admin') {
-        enterStaffModeUI();
-      } else {
-        enterAdminModeUI();
-      }
-    }
-
-    function togglePreviewAdminMode() {
-      toggleAdminModeDirect();
-    }
-
-    function setLoading(show, msg = '正在處理...') {
-      document.getElementById('loadingMessage').textContent = msg;
-      document.getElementById('loadingOverlay').classList.toggle('hidden', !show);
-    }
-
-    function showToast(message, type = 'info') {
-      const container = document.getElementById('toastContainer');
-      const colors = { success: 'bg-emerald-700 text-white', error: 'bg-red-600 text-white', info: 'bg-slate-800 text-white' };
-      const el = document.createElement('div');
-      el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium ${colors[type] || colors.info}`;
-      el.textContent = message;
-      container.appendChild(el);
-      setTimeout(() => el.remove(), 3500);
-    }
-
-    function toDateStr(d) {
-      const pad = (n) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    }
-
-    function formatMonthDay(dateStr) {
-      const m = String(dateStr || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/);
-      if (m) return `${Number(m[1])}月${Number(m[2])}日`;
-      return String(dateStr || '');
-    }
-
-    function parseIsoDate(dateStr) {
-      const m = String(dateStr || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-      if (!m) return null;
-      return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-    }
-
-    function getQuarterLabel(qKey) {
-      const map = { Q1: '第一季（1–3 月）', Q2: '第二季（4–6 月）', Q3: '第三季（7–9 月）', Q4: '第四季（10–12 月）' };
-      return map[qKey] || '第一季（1–3 月）';
-    }
-
-    function getStaffQueryName() {
-      const el = document.getElementById('staffNameFilterInput');
-      return (el ? el.value : '').trim();
-    }
-
-    function matchesStaffName(rec, query) {
-      if (!query) return true;
-      const q = query.trim().toLowerCase();
-      const full = formatFullStaffName(rec.staffName, rec.staffTitle).toLowerCase();
-      const assigned = String(rec.assignedStaff || '').toLowerCase();
-      const rawName = String(rec.staffName || '').toLowerCase();
-      return full.includes(q) || assigned.includes(q) || rawName.includes(q);
-    }
-
-    function getRecentTenDayBounds(referenceItems) {
-      const now = new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const todayStr = toDateStr(today);
-      const todayEndStr = toDateStr(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 9));
-
-      const list = referenceItems && referenceItems.length > 0 ? referenceItems : records;
-      const hasInToday = list.some(r => r.date >= todayStr && r.date <= todayEndStr);
-      if (hasInToday || list.length === 0) {
-        return { startStr: todayStr, endStr: todayEndStr };
-      }
-      const upcoming = list.find(r => r.date >= todayStr) || list[0];
-      const baseDate = parseIsoDate(upcoming.date);
-      if (!baseDate) return { startStr: todayStr, endStr: todayEndStr };
-      const endDate = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + 9);
-      return { startStr: toDateStr(baseDate), endStr: toDateStr(endDate) };
-    }
-
-    function isDateInRecentTenDays(dateStr, bounds) {
-      if (!dateStr || !bounds) return false;
-      return dateStr >= bounds.startStr && dateStr <= bounds.endStr;
-    }
-
-    function getStaffQuarterScope(queryName) {
-      const matchedAll = records.filter(r => matchesStaffName(r, queryName));
-      const now = new Date();
-      const todayStr = toDateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
-      const currentQ = getQuarterFromDate(todayStr);
-
-      let targetQ = currentQ;
-      if (matchedAll.length > 0 && !matchedAll.some(r => getQuarterFromDate(r.date) === currentQ)) {
-        const upcoming = matchedAll.find(r => r.date >= todayStr) || matchedAll[0];
-        targetQ = getQuarterFromDate(upcoming.date);
-      }
-
-      const quarterItems = matchedAll.filter(r => getQuarterFromDate(r.date) === targetQ);
-      const recentBounds = getRecentTenDayBounds(records);
-      return {
-        quarterKey: targetQ,
-        quarterLabel: getQuarterLabel(targetQ),
-        items: quarterItems,
-        recentBounds
-      };
-    }
-
-    function getStaffSimpleStatus(r) {
-      return r && r.status !== '未交' ? '已交稿' : '未交稿';
-    }
-
-    function submitAdminLogin() {
-      enterAdminModeUI();
-    }
-
-    function reloadFromServer() {
-      return new Promise((resolve) => {
-        if (!IS_GAS_ENV) {
-          document.getElementById('syncStatusText').textContent = '預覽模擬模式（部署至 Google Apps Script 後自動連線雲端）';
-          if (records.length === 0) records = MOCK_PREVIEW_RECORDS.map(r => ({ ...r }));
-          if (Object.keys(config).length === 0) config = { ...MOCK_PREVIEW_CONFIG };
-          savedServerConfigSnapshot = { ...config };
-          syncConfigInputs();
-          renderQuarterBgGrid();
-          renderProgressDashboard();
-          if (activeMode === 'admin') {
-            renderAdminList();
-            if (records.length > 0) selectAdminRecord(selectedAdminRecordId || records[0].id);
-          } else {
-            refreshStaffSwitcher();
-          }
-          setLoading(false);
-          return resolve();
-        }
-        setLoading(true, '正在從 Google Sheet 同步最新資料...');
-        google.script.run
-          .withSuccessHandler(async (res) => {
-            records = res.records || [];
-            config = res.config || {};
-            savedServerConfigSnapshot = { ...config };
-            syncConfigInputs();
-            renderQuarterBgGrid();
-            renderProgressDashboard();
-            if (activeMode === 'admin') {
-              renderAdminList();
-              if (records.length > 0) await selectAdminRecord(selectedAdminRecordId || records[0].id);
-            } else {
-              refreshStaffSwitcher();
-            }
-            setLoading(false);
-            resolve();
-          })
-          .withFailureHandler((err) => {
-            setLoading(false);
-            showToast('載入失敗：' + err.message, 'error');
-            resolve();
-          })
-          .getInitialData();
-      });
-    }
-
-    function getQuarterFromDate(dateStr) {
-      const m = String(dateStr || '').match(/^\d{4}-(\d{1,2})/);
-      const month = m ? Number(m[1]) : 1;
-      if (month >= 4 && month <= 6) return 'Q2';
-      if (month >= 7 && month <= 9) return 'Q3';
-      if (month >= 10 && month <= 12) return 'Q4';
-      return 'Q1';
-    }
-
-    function splitNameAndTitle(rawName, fallbackTitle = '傳道') {
-      let name = String(rawName || '').trim();
-      let title = fallbackTitle === '牧師' ? '牧師' : '傳道';
-      if (name.endsWith('牧師')) {
-        title = '牧師';
-        name = name.slice(0, -2).trim();
-      } else if (name.endsWith('傳道')) {
-        title = '傳道';
-        name = name.slice(0, -2).trim();
-      }
-      return { name, title };
-    }
-
-    function formatFullStaffName(rawName, rawTitle) {
-      const parsed = splitNameAndTitle(rawName, rawTitle);
-      return parsed.name ? `${parsed.name}${parsed.title}` : '';
-    }
-
-    function isStaffChanged(rec) {
-      if (!rec || !rec.assignedStaff) return false;
-      const cur = formatFullStaffName(rec.staffName, rec.staffTitle);
-      return Boolean(cur && cur !== rec.assignedStaff);
-    }
-
-    function ensureQuarterBgLoaded(qKey, forceReload = false) {
-      return new Promise((resolve) => {
-        if (!forceReload && quarterBgCache[qKey]) return resolve(true);
-        if (!IS_GAS_ENV) return resolve(Boolean(quarterBgCache[qKey]));
-        if (!String(config[`bgFileId_${qKey}`] || '').trim()) {
-          quarterBgCache[qKey] = null;
-          quarterBgDataUrls[qKey] = '';
-          return resolve(false);
-        }
-        google.script.run
-          .withSuccessHandler((dataUrl) => {
-            if (!dataUrl) {
-              quarterBgCache[qKey] = null;
-              quarterBgDataUrls[qKey] = '';
-              return resolve(false);
-            }
-            const img = new Image();
-            img.onload = () => {
-              quarterBgCache[qKey] = img;
-              quarterBgDataUrls[qKey] = dataUrl;
-              resolve(true);
-            };
-            img.onerror = () => resolve(false);
-            img.src = dataUrl;
-          })
-          .withFailureHandler(() => resolve(false))
-          .getQuarterBackgroundDataUrl(qKey);
-      });
-    }
-
-    /* ==================== 每季背景底圖管理 (Q1-Q4) ==================== */
-    async function toggleQuarterBgPanel() {
-      const panel = document.getElementById('quarterBgPanel');
-      if (!panel) return;
-      const willOpen = panel.classList.contains('hidden');
-      panel.classList.toggle('hidden', !willOpen);
-      if (willOpen) {
-        renderQuarterBgGrid();
-        for (const q of QUARTER_META) {
-          if (String(config[`bgFileId_${q.key}`] || '').trim() && !quarterBgDataUrls[q.key]) {
-            await ensureQuarterBgLoaded(q.key);
-            renderQuarterBgGrid();
-          }
-        }
-      }
-    }
-
-    function renderQuarterBgGrid() {
-      const grid = document.getElementById('quarterBgGrid');
-      if (!grid) return;
-      grid.innerHTML = QUARTER_META.map(q => {
-        const hasConfigId = Boolean(String(config[`bgFileId_${q.key}`] || '').trim());
-        const previewUrl = quarterBgDataUrls[q.key] || '';
-        const hasBg = hasConfigId || Boolean(previewUrl);
-        return `
-          <div class="bg-slate-50 rounded-xl border border-slate-200 p-3 flex flex-col justify-between gap-2.5">
-            <div class="flex items-center justify-between gap-1">
-              <span class="text-xs font-bold text-slate-800">${q.label} <span class="text-slate-400 font-normal">(${q.months})</span></span>
-              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${hasBg ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}">
-                ${hasBg ? '已自訂' : '預設圖'}
-              </span>
-            </div>
-            <div class="h-28 rounded-lg bg-white border border-slate-200 overflow-hidden flex items-center justify-center">
-              ${previewUrl
-                ? `<img src="${previewUrl}" alt="${q.label}底圖" class="w-full h-full object-contain" />`
-                : (hasConfigId
-                    ? `<span class="text-[11px] text-emerald-700 font-medium text-center px-2">正在載入雲端底圖...</span>`
-                    : `<span class="text-[11px] text-slate-400 text-center px-2">尚未上傳<br/>（暫用預設春日背景）</span>`)
-              }
-            </div>
-            <div class="flex items-center gap-1.5">
-              <label class="flex-1 text-center cursor-pointer text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white transition">
-                ${hasBg ? '更換底圖' : '上傳底圖'}
-                <input type="file" accept="image/*" class="hidden" onchange="handleQuarterBgUpload('${q.key}', event)" />
-              </label>
-              ${hasBg
-                ? `<button type="button" onclick="clearQuarterBg('${q.key}')" class="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-white hover:bg-red-50 hover:text-red-600 text-slate-600 border border-slate-200 transition">清除</button>`
-                : ''
-              }
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
-
-    function compressImageIfNeeded(file) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('讀取圖片失敗'));
-        reader.onload = (e) => {
-          const rawUrl = e.target.result;
-          if (file.size <= 3.5 * 1024 * 1024) {
-            return resolve(rawUrl);
-          }
-          const img = new Image();
-          img.onload = () => {
-            const maxDim = 2160;
-            let w = img.naturalWidth;
-            let h = img.naturalHeight;
-            if (w > maxDim || h > maxDim) {
-              const ratio = Math.min(maxDim / w, maxDim / h);
-              w = Math.round(w * ratio);
-              h = Math.round(h * ratio);
-            }
-            const c = document.createElement('canvas');
-            c.width = w;
-            c.height = h;
-            c.getContext('2d').drawImage(img, 0, 0, w, h);
-            resolve(c.toDataURL('image/jpeg', 0.92));
-          };
-          img.onerror = () => resolve(rawUrl);
-          img.src = rawUrl;
-        };
-        reader.readAsDataURL(file);
-      });
-    }
-
-    async function handleQuarterBgUpload(qKey, event) {
-      const file = event.target.files[0];
-      event.target.value = '';
-      if (!file) return;
-
-      try {
-        setLoading(true, `正在上傳「${getQuarterLabel(qKey)}」背景底圖至 Google Drive...`);
-        const dataUrl = await compressImageIfNeeded(file);
-
-        const applyLocalPreview = () => new Promise((res) => {
-          const img = new Image();
-          img.onload = () => {
-            quarterBgCache[qKey] = img;
-            quarterBgDataUrls[qKey] = dataUrl;
-            res();
-          };
-          img.onerror = () => res();
-          img.src = dataUrl;
-        });
-
-        if (!IS_GAS_ENV) {
-          await applyLocalPreview();
-          config[`bgFileId_${qKey}`] = 'preview_local';
-          renderQuarterBgGrid();
-          onAdminFieldInput();
-          setLoading(false);
-          showToast(`預覽模擬：已更換「${getQuarterLabel(qKey)}」底圖！`, 'success');
-          return;
-        }
-
-        google.script.run
-          .withSuccessHandler(async (res) => {
-            config[`bgFileId_${qKey}`] = res.fileId;
-            savedServerConfigSnapshot[`bgFileId_${qKey}`] = res.fileId;
-            await applyLocalPreview();
-            renderQuarterBgGrid();
-            onAdminFieldInput();
-            setLoading(false);
-            showToast(`✅ 已成功上傳「${getQuarterLabel(qKey)}」底圖並存入 Google Drive！`, 'success');
-          })
-          .withFailureHandler((err) => {
-            setLoading(false);
-            showToast('底圖上傳失敗：' + err.message, 'error');
-          })
-          .uploadQuarterBackgroundServer(adminPinSession, qKey, dataUrl);
-      } catch (err) {
-        setLoading(false);
-        showToast('處理圖片失敗：' + err.message, 'error');
-      }
-    }
-
-    function clearQuarterBg(qKey) {
-      if (!IS_GAS_ENV) {
-        quarterBgCache[qKey] = null;
-        quarterBgDataUrls[qKey] = '';
-        config[`bgFileId_${qKey}`] = '';
-        renderQuarterBgGrid();
-        onAdminFieldInput();
-        showToast(`預覽模擬：已清除「${getQuarterLabel(qKey)}」底圖。`, 'info');
-        return;
-      }
-
-      setLoading(true, `正在清除「${getQuarterLabel(qKey)}」底圖設定...`);
-      google.script.run
-        .withSuccessHandler(() => {
-          quarterBgCache[qKey] = null;
-          quarterBgDataUrls[qKey] = '';
-          config[`bgFileId_${qKey}`] = '';
-          savedServerConfigSnapshot[`bgFileId_${qKey}`] = '';
-          renderQuarterBgGrid();
-          onAdminFieldInput();
-          setLoading(false);
-          showToast(`已清除「${getQuarterLabel(qKey)}」自訂底圖，改用預設背景。`, 'info');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('清除失敗：' + err.message, 'error');
-        })
-        .clearQuarterBackgroundServer(adminPinSession, qKey);
-    }
-
-    /* ==================== 同工端 ==================== */
-    function refreshStaffSwitcher() {
-      const inputEl = document.getElementById('staffNameFilterInput');
-      if (INITIAL_STAFF && inputEl && !inputEl.value) {
-        inputEl.value = INITIAL_STAFF;
-        document.getElementById('clearStaffFilterBtn').classList.remove('hidden');
-      }
-      applyStaffFilterAndRender();
-    }
-
-    function onStaffNameFilterInput() {
-      const el = document.getElementById('staffNameFilterInput');
-      const val = (el ? el.value : '').trim();
-      document.getElementById('clearStaffFilterBtn').classList.toggle('hidden', !val);
-      applyStaffFilterAndRender();
-    }
-
-    function clearStaffNameFilter() {
-      document.getElementById('staffNameFilterInput').value = '';
-      document.getElementById('clearStaffFilterBtn').classList.add('hidden');
-      applyStaffFilterAndRender();
-    }
-
-    function applyStaffFilterAndRender() {
-      const queryName = getStaffQueryName();
-      const badgeEl = document.getElementById('staffWindowBadge');
-      const labelEl = document.getElementById('staffDateSelectLabel');
-      const promptEl = document.getElementById('staffEnterNamePrompt');
-      const promptTitle = document.getElementById('staffPromptTitle');
-      const promptDesc = document.getElementById('staffPromptDesc');
-      const formGrid = document.getElementById('staffFormGrid');
-
-      if (!queryName) {
-        selectedStaffRecordId = null;
-        badgeEl.className = 'text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full';
-        badgeEl.textContent = '🔒 僅顯示個人本季進度';
-        promptTitle.textContent = '請先在上方輸入您的中文姓名';
-        promptDesc.textContent = '輸入姓名後，系統只會顯示您個人本季負責的日期進度（最近期 10 天將以紅色標示），不會列出其他同工的資料，讓您專心填寫。';
-        promptEl.classList.remove('hidden');
-        formGrid.classList.add('hidden');
-        renderProgressDashboard();
-        return;
-      }
-
-      const scope = getStaffQuarterScope(queryName);
-      const list = scope.items;
-      const recentBounds = scope.recentBounds;
-
-      if (list.length === 0) {
-        selectedStaffRecordId = null;
-        badgeEl.className = 'text-xs font-bold text-slate-600 bg-slate-100 border border-slate-200 px-3 py-1 rounded-full';
-        badgeEl.textContent = `查無「${queryName}」的本季排期`;
-        promptTitle.textContent = `找不到「${queryName}」本季負責的經文`;
-        promptDesc.textContent = '請核對輸入的中文姓名是否與教會排期表一致（無需輸入職銜）。';
-        promptEl.classList.remove('hidden');
-        formGrid.classList.add('hidden');
-        renderProgressDashboard();
-        return;
-      }
-
-      promptEl.classList.add('hidden');
-      formGrid.classList.remove('hidden');
-      badgeEl.className = 'text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-3 py-1 rounded-full';
-      badgeEl.textContent = `📅 ${queryName}｜${scope.quarterLabel}個人進度（近期 10 天標紅）`;
-      labelEl.textContent = `您的負責日期與經文（${scope.quarterLabel}，🔴 為最近期 10 天）`;
-
-      const dateSel = document.getElementById('staffDateSelect');
-      dateSel.innerHTML = list.map(r => {
-        const simpleStatus = getStaffSimpleStatus(r);
-        const urgentPrefix = isDateInRecentTenDays(r.date, recentBounds) ? '🔴 [近期] ' : '';
-        const shortRef = formatScriptureRefShort(r.scriptureRef);
-        return `<option value="${r.id}">${urgentPrefix}${formatMonthDay(r.date)}｜${shortRef}（${simpleStatus}）</option>`;
-      }).join('');
-      if (selectedStaffRecordId && list.some(r => r.id === selectedStaffRecordId)) {
-        dateSel.value = selectedStaffRecordId;
-      } else {
-        selectedStaffRecordId = list[0].id;
-        dateSel.value = selectedStaffRecordId;
-      }
-      onStaffDateChange();
-      renderProgressDashboard();
-    }
-
-    function jumpToStaffRecord(id) {
-      selectedStaffRecordId = id;
-      const dateSel = document.getElementById('staffDateSelect');
-      if (dateSel && Array.from(dateSel.options).some(o => o.value === id)) {
-        dateSel.value = id;
-        onStaffDateChange();
-      }
-      document.getElementById('staffFormGrid').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-
-    async function onStaffDateChange() {
-      selectedStaffRecordId = document.getElementById('staffDateSelect').value;
-      const rec = records.find(r => r.id === selectedStaffRecordId);
-      if (!rec) return;
-
-      const parsed = splitNameAndTitle(rec.staffName, rec.staffTitle);
-      const simpleLabel = getStaffSimpleStatus(rec);
-      const badge = document.getElementById('staffStatusBadge');
-      badge.textContent = simpleLabel;
-      badge.className = `text-xs font-bold px-3 py-1 rounded-full ${simpleLabel === '已交稿' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800'}`;
-      document.getElementById('staffCardDate').textContent = `日期：${formatMonthDay(rec.date)}`;
-      document.getElementById('staffCardRef').textContent = formatScriptureRefShort(rec.scriptureRef);
-      document.getElementById('staffCardText').textContent = rec.scriptureText || '（正在自動載入和合本經文...）';
-      const initialExcerpt = rec.cardScriptureText
-        ? truncateScripture50(rec.cardScriptureText)
-        : truncateScripture50(stripVerseNumbers(rec.scriptureText || ''));
-      document.getElementById('staffCardExcerptInput').value = initialExcerpt;
-      document.getElementById('staffCardRefInput').value = rec.cardScriptureRef || '';
-      document.getElementById('staffNameInput').value = parsed.name;
-      document.getElementById('staffTitleSelect').value = parsed.title;
-      document.getElementById('staffThemeTitleInput').value = stripReflectionPrefix(rec.themeTitle || '');
-      document.getElementById('staffReflectionInput').value = String(rec.reflection || '').slice(0, MAX_REFLECTION_CHARS);
-
-      await ensureQuarterBgLoaded(getQuarterFromDate(rec.date));
-      onStaffReflectionInput();
-
-      if (!rec.scriptureText && rec.scriptureRef) {
-        autoFetchStaffScripture(false);
-      }
-    }
-
-    function resetStaffExcerpt() {
-      const rec = records.find(r => r.id === selectedStaffRecordId);
-      if (!rec) return;
-      document.getElementById('staffCardExcerptInput').value = truncateScripture50(stripVerseNumbers(rec.scriptureText || ''));
-      onStaffReflectionInput();
-    }
-
-    function autoFetchAdminRangeScripture(showNotify = true) {
-      const rec = records.find(r => r.id === selectedAdminRecordId);
-      const refVal = document.getElementById('editScriptureRef').value.trim();
-      if (!refVal) {
-        if (showNotify) showToast('請先輸入讀經範圍（例如：約3:1-16）。', 'error');
-        return;
-      }
-      const box = document.getElementById('adminRangeScriptureBox');
-      const label = document.getElementById('adminRangeRefLabel');
-      if (label) label.textContent = formatScriptureRefShort(refVal);
-      if (!IS_GAS_ENV) {
-        if (showNotify) showToast('預覽模式：部署至 Google Apps Script 後會自動抓取範圍經文。', 'info');
-        return;
-      }
-      const btn = document.getElementById('adminFetchRangeBtn');
-      const origText = btn ? btn.textContent : '';
-      if (btn) { btn.disabled = true; btn.textContent = '載入中...'; }
-      if (box && !box.textContent.trim()) box.textContent = '（正在載入讀經範圍和合本經文...）';
-
-      google.script.run
-        .withSuccessHandler((verseText) => {
-          if (btn) { btn.disabled = false; btn.textContent = origText; }
-          if (rec) rec.scriptureText = verseText;
-          if (box) box.textContent = verseText;
-          const curExcerpt = document.getElementById('editScriptureText');
-          if (curExcerpt && !curExcerpt.value.trim()) {
-            curExcerpt.value = truncateScripture50(stripVerseNumbers(verseText));
-            onAdminFieldInput();
-          }
-          if (showNotify) showToast(`已自動貼上「${refVal}」讀經範圍經文（含節數）！`, 'success');
-        })
-        .withFailureHandler((err) => {
-          if (btn) { btn.disabled = false; btn.textContent = origText; }
-          if (box && (!rec || !rec.scriptureText)) box.textContent = '（未能自動載入讀經範圍經文，請檢查格式如 約3:1-16）';
-          if (showNotify) showToast(err.message, 'error');
-        })
-        .fetchBibleVerseServer(refVal);
-    }
-
-    function autoFetchAdminScripture() {
-      const cardRefVal = (document.getElementById('editCardScriptureRef').value || '').trim();
-      const refVal = cardRefVal || document.getElementById('editScriptureRef').value.trim();
-      if (!refVal) return showToast('請先輸入所選金句節數（例如：約3:16）。', 'error');
-      if (!IS_GAS_ENV) return showToast('預覽模式：部署至 Google Apps Script 後會自動抓取經文。', 'info');
-      const btn = document.getElementById('adminFetchVerseBtn');
-      const origText = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '載入中...';
-
-      google.script.run
-        .withSuccessHandler((verseText) => {
-          btn.disabled = false;
-          btn.textContent = origText;
-          document.getElementById('editScriptureText').value = truncateScripture50(stripVerseNumbers(verseText));
-          onAdminFieldInput();
-          showToast(`已自動貼上「${refVal}」金句（已去除節數並限 50 字內，請核對後按儲存）。`, 'success');
-        })
-        .withFailureHandler((err) => {
-          btn.disabled = false;
-          btn.textContent = origText;
-          showToast(err.message, 'error');
-        })
-        .fetchBibleVerseServer(refVal);
-    }
-
-    function onStaffReflectionInput() {
-      const rec = records.find(r => r.id === selectedStaffRecordId);
-      if (!rec) return;
-      const nameVal = document.getElementById('staffNameInput').value.trim();
-      const titleVal = document.getElementById('staffTitleSelect').value;
-      const themeBodyVal = stripReflectionPrefix(document.getElementById('staffThemeTitleInput').value);
-      const val = document.getElementById('staffReflectionInput').value.slice(0, MAX_REFLECTION_CHARS);
-      const cardRefEl = document.getElementById('staffCardRefInput');
-      const cardRefVal = (cardRefEl ? cardRefEl.value : '').trim();
-
-      const fullClean = stripVerseNumbers(rec.scriptureText || '');
-      const isOver50 = fullClean.length > MAX_SCRIPTURE_CHARS;
-      const excerptEl = document.getElementById('staffCardExcerptInput');
-      const excerptCounter = document.getElementById('staffExcerptCounter');
-      const excerptHint = document.getElementById('staffExcerptHint');
-      const resetBtn = document.getElementById('resetExcerptBtn');
-
-      let cardVerseText = fullClean;
-      if (excerptEl) {
-        if (!isOver50 && !excerptEl.value.trim()) {
-          excerptEl.value = fullClean;
-        }
-        excerptEl.readOnly = false;
-        if (!isOver50) {
-          if (resetBtn) resetBtn.classList.add('hidden');
-          if (excerptHint) {
-            excerptHint.textContent = fullClean
-              ? '✅ 目前經文已在 50 字內（如需節選核心金句亦可直接微調）。'
-              : '（等待載入經文後自動帶入）';
-          }
-        } else {
-          if (resetBtn) resetBtn.classList.remove('hidden');
-          if (excerptHint) {
-            excerptHint.textContent = `⚠️ 讀經範圍全文共 ${fullClean.length} 字（超過 50 字上限），請從上方節數選出最貼近原意的核心金句：`;
-          }
-        }
-        cardVerseText = truncateScripture50(excerptEl.value);
-        if (excerptCounter) excerptCounter.textContent = `${cardVerseText.length} / ${MAX_SCRIPTURE_CHARS} 字`;
-      }
-
-      document.getElementById('staffThemeCounter').textContent = `${themeBodyVal.length} / ${MAX_TITLE_CHARS} 字`;
-      document.getElementById('staffCharCounter').textContent = `${val.length} / ${MAX_REFLECTION_CHARS} 字`;
-      const banner = document.getElementById('staffAssignedBanner');
-      if (rec.assignedStaff) {
-        banner.classList.remove('hidden');
-        document.getElementById('staffAssignedText').textContent = `Excel 原訂負責：${rec.assignedStaff}`;
-        const changed = Boolean(formatFullStaffName(nameVal, titleVal) && formatFullStaffName(nameVal, titleVal) !== rec.assignedStaff);
-        document.getElementById('staffChangedBadge').classList.toggle('hidden', !changed);
-      } else {
-        banner.classList.add('hidden');
-      }
-
-      const overflow = renderCardToCanvas(document.getElementById('staffCanvas'), {
-        ...rec,
-        scriptureText: cardVerseText,
-        cardScriptureRef: cardRefVal,
-        staffName: nameVal,
-        staffTitle: titleVal,
-        themeTitle: formatReflectionHeading(themeBodyVal),
-        reflection: val
-      }, true);
-      document.getElementById('staffOverflowWarn').classList.toggle('hidden', !overflow);
-    }
-
-    function submitStaffReflection() {
-      const rec = records.find(r => r.id === selectedStaffRecordId);
-      if (!rec) return;
-      const parsed = splitNameAndTitle(document.getElementById('staffNameInput').value, document.getElementById('staffTitleSelect').value);
-      const themeTitle = formatReflectionHeading(document.getElementById('staffThemeTitleInput').value);
-      const reflection = document.getElementById('staffReflectionInput').value.trim().slice(0, MAX_REFLECTION_CHARS);
-      const excerptEl = document.getElementById('staffCardExcerptInput');
-      const cardRefEl = document.getElementById('staffCardRefInput');
-      const cardScriptureText = truncateScripture50((excerptEl ? excerptEl.value : '') || stripVerseNumbers(rec.scriptureText || ''));
-      const cardScriptureRef = (cardRefEl ? cardRefEl.value : '').trim();
-
-      if (!parsed.name) return showToast('請輸入中文姓名。', 'error');
-      if (String(rec.scriptureText || '').trim() && !cardScriptureText) {
-        if (excerptEl) excerptEl.focus();
-        return showToast('請在「2️⃣ 從讀經範圍選出金句」保留要印出的經文內容（50 字內）。', 'error');
-      }
-      if (!reflection) return showToast('請輸入反思問題。', 'error');
-
-      if (!IS_GAS_ENV) {
-        Object.assign(rec, {
-          staffName: parsed.name,
-          staffTitle: parsed.title,
-          cardScriptureText,
-          cardScriptureRef,
-          themeTitle,
-          reflection,
-          status: '已交'
-        });
-        renderProgressDashboard();
-        applyStaffFilterAndRender();
-        showToast('預覽模擬：提交成功！（部署後將即時寫入 Google Sheet）', 'success');
-        return;
-      }
-
-      setLoading(true, '正在即時寫入教會資料庫...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          records = res.records || [];
-          renderProgressDashboard();
-          applyStaffFilterAndRender();
-          setLoading(false);
-          showToast('提交成功！已即時傳送至行政同工。', 'success');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('提交失敗：' + err.message, 'error');
-        })
-        .submitStaffReflectionServer({
-          id: rec.id,
-          staffName: parsed.name,
-          staffTitle: parsed.title,
-          themeTitle,
-          reflection,
-          scriptureText: rec.scriptureText || '',
-          cardScriptureText,
-          cardScriptureRef
-        });
-    }
-
-    /* ==================== 進度表與行政後台 ==================== */
-    function renderProgressDashboard() {
-      const dashSection = document.getElementById('progressDashboard');
-      const pillsEl = document.getElementById('dashStatPills');
-      const subtitleEl = document.getElementById('dashSubtitle');
-      const staffTableWrap = document.getElementById('staffProgressTableWrap');
-
-      if (activeMode !== 'admin') {
-        const queryName = getStaffQueryName();
-        if (!queryName) {
-          dashSection.classList.add('hidden');
-          return;
-        }
-        const sFilter = document.getElementById('dashStatusFilter').value;
-        const scopeInfo = getStaffQuarterScope(queryName);
-        const windowRows = scopeInfo.items;
-        const recentBounds = scopeInfo.recentBounds;
-
-        if (windowRows.length === 0) {
-          dashSection.classList.add('hidden');
-          return;
-        }
-        dashSection.classList.remove('hidden');
-
-        const total = windowRows.length;
-        const submittedAll = windowRows.filter(r => r.status !== '未交').length;
-        const notSubmitted = windowRows.filter(r => r.status === '未交').length;
-        const pct = total > 0 ? Math.round((submittedAll / total) * 100) : 0;
-        const urgentCount = windowRows.filter(r => isDateInRecentTenDays(r.date, recentBounds)).length;
-
-        document.getElementById('dashProgressBar').style.width = `${pct}%`;
-        document.getElementById('dashProgressPercent').textContent = `已交稿 ${submittedAll}｜未交稿 ${notSubmitted}`;
-        subtitleEl.innerHTML = `【<span class="font-bold text-slate-800">${queryName}</span>】${scopeInfo.quarterLabel}個人進度：共 ${total} 天（<span class="text-red-600 font-bold">最近期 10 天內共 ${urgentCount} 天，已轉為紅色標示</span>）。`;
-        pillsEl.className = 'grid grid-cols-2 gap-3 text-xs sm:text-sm';
-        pillsEl.innerHTML = `
-          <div class="bg-sky-50 border border-sky-200 rounded-xl px-4 py-2.5 flex justify-between items-center text-sky-900">
-            <span class="font-bold">已交稿</span><b class="text-base">${submittedAll}</b>
-          </div>
-          <div class="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex justify-between items-center text-amber-900">
-            <span class="font-bold">未交稿</span><b class="text-base">${notSubmitted}</b>
-          </div>
-        `;
-
-        const filteredRows = windowRows.filter(r => {
-          if (sFilter === '已交稿') return r.status !== '未交';
-          if (sFilter === '未交稿') return r.status === '未交';
-          return true;
-        });
-
-        staffTableWrap.classList.remove('hidden');
-        const tbody = document.getElementById('staffProgressTableBody');
-        if (filteredRows.length === 0) {
-          tbody.innerHTML = `<tr><td colspan="4" class="py-5 text-center text-xs text-slate-400">目前篩選條件下沒有符合的項目</td></tr>`;
-        } else {
-          tbody.innerHTML = filteredRows.map(r => {
-            const label = getStaffSimpleStatus(r);
-            const shortRef = formatScriptureRefShort(r.scriptureRef);
-            const isUrgent10 = isDateInRecentTenDays(r.date, recentBounds);
-            const cls = isUrgent10
-              ? (label === '已交稿' ? 'bg-red-100 text-red-700 border border-red-200' : 'bg-red-600 text-white')
-              : (label === '已交稿' ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800');
-            const rowCls = isUrgent10 ? 'bg-red-50/90 hover:bg-red-100/70 border-l-4 border-l-red-500' : 'hover:bg-emerald-50/50';
-            const dateCls = isUrgent10 ? 'text-red-600 font-bold' : 'text-slate-800 font-bold';
-            const urgentTag = isUrgent10
-              ? '<span class="inline-block mt-0.5 sm:mt-0 sm:ml-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">近期10天</span>'
-              : '';
-            const refCls = isUrgent10 ? 'text-red-700 font-bold' : 'text-emerald-950';
-            const btnCls = isUrgent10 ? 'bg-red-600 hover:bg-red-700 text-white border border-red-600' : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200';
-            return `
-              <tr class="${rowCls}">
-                <td class="py-2.5 px-2 sm:px-3 font-mono ${dateCls} align-middle">
-                  <div class="sm:inline leading-tight">${formatMonthDay(r.date)}</div>${urgentTag}
-                </td>
-                <td class="py-2.5 px-1.5 sm:px-3 font-serif-tc ${refCls} break-words leading-snug align-middle">${shortRef}</td>
-                <td class="py-2.5 px-1 sm:px-3 text-center align-middle whitespace-nowrap">
-                  <span class="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${cls}">${label}</span>
-                </td>
-                <td class="py-2.5 px-2 sm:px-3 text-right align-middle whitespace-nowrap">
-                  <button type="button" onclick="jumpToStaffRecord('${r.id}')" class="text-[11px] sm:text-xs font-bold px-2 sm:px-2.5 py-1 rounded-lg ${btnCls}">
-                    <span class="sm:hidden">填寫→</span><span class="hidden sm:inline">前往填寫 →</span>
-                  </button>
-                </td>
-              </tr>
-            `;
-          }).join('');
-        }
-        return;
-      }
-
-      dashSection.classList.remove('hidden');
-      staffTableWrap.classList.add('hidden');
-      const qFilter = document.getElementById('dashQuarterFilter').value;
-      const qRows = qFilter === 'ALL' ? records : records.filter(r => getQuarterFromDate(r.date) === qFilter);
-      const total = qRows.length;
-      const pending = qRows.filter(r => r.status === '未交').length;
-      const submittedOnly = qRows.filter(r => r.status === '已交').length;
-      const reviewed = qRows.filter(r => r.status === '已校對').length;
-      const exported = qRows.filter(r => r.status === '已出圖').length;
-      const submittedAll = qRows.filter(r => r.status !== '未交').length;
-      const pct = total > 0 ? Math.round((submittedAll / total) * 100) : 0;
-
-      document.getElementById('dashProgressBar').style.width = `${pct}%`;
-      document.getElementById('dashProgressPercent').textContent = `已收稿 ${submittedAll} / ${total} 天（${pct}%）`;
-      subtitleEl.textContent = '行政後台顯示各季完整進度統計。';
-      pillsEl.className = 'grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs';
-      pillsEl.innerHTML = `
-        <div class="bg-slate-50 border rounded-xl px-3 py-2 flex justify-between"><span>總天數</span><b>${total}</b></div>
-        <div class="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex justify-between text-amber-800"><span>未交</span><b>${pending}</b></div>
-        <div class="bg-sky-50 border border-sky-200 rounded-xl px-3 py-2 flex justify-between text-sky-800"><span>已交</span><b>${submittedOnly}</b></div>
-        <div class="bg-indigo-50 border border-indigo-200 rounded-xl px-3 py-2 flex justify-between text-indigo-800"><span>已校對</span><b>${reviewed}</b></div>
-        <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex justify-between text-emerald-800"><span>已出圖</span><b>${exported}</b></div>
-      `;
-    }
-
-    function getFilteredAdminRecords() {
-      const f = document.getElementById('adminFilterSelect').value;
-      const kw = document.getElementById('adminSearchInput').value.trim().toLowerCase();
-      return records.filter(r => {
-        if (f === 'CHANGED' && !isStaffChanged(r)) return false;
-        if (f !== 'ALL' && f !== 'CHANGED' && r.status !== f) return false;
-        if (!kw) return true;
-        return `${r.date} ${r.staffName} ${r.assignedStaff} ${r.scriptureRef} ${r.cardScriptureRef || ''} ${r.themeTitle || ''} ${r.reflection}`.toLowerCase().includes(kw);
-      });
-    }
-
-    function renderAdminList() {
-      const list = getFilteredAdminRecords();
-      const box = document.getElementById('adminRecordList');
-      box.innerHTML = list.map(r => {
-        const active = r.id === selectedAdminRecordId ? 'bg-emerald-50 border-l-4 border-l-emerald-700' : 'hover:bg-slate-50';
-        const changedBadge = isStaffChanged(r) ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">🔄 調更</span>' : '';
-        return `
-          <div onclick="selectAdminRecord('${r.id}')" class="p-3.5 cursor-pointer ${active}">
-            <div class="flex justify-between items-center gap-2 mb-1">
-              <div class="font-bold text-sm">${r.date}｜${formatFullStaffName(r.staffName, r.staffTitle) || '（待填名）'}</div>
-              <div class="flex gap-1">${changedBadge}<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100">${r.status}</span></div>
-            </div>
-            <div class="text-xs font-serif-tc text-emerald-900">${r.scriptureRef}${r.cardScriptureRef ? `（金句：${r.cardScriptureRef}）` : ''}</div>
-            <p class="text-xs text-slate-500 truncate">${r.reflection || '（未填反思）'}</p>
-          </div>
-        `;
-      }).join('');
-      renderRecent10DaysPanel();
-    }
-
-    function toggleRecent10DaysPanel() {
-      const panel = document.getElementById('recent10DaysPanel');
-      if (!panel) return;
-      const willOpen = panel.classList.contains('hidden');
-      panel.classList.toggle('hidden', !willOpen);
-      if (willOpen) {
-        renderRecent10DaysPanel();
-      }
-    }
-
-    function getWeekdayLabel(dateStr) {
-      const d = parseIsoDate(dateStr);
-      if (!d) return '';
-      const days = ['日', '一', '二', '三', '四', '五', '六'];
-      return `(${days[d.getDay()]})`;
-    }
-
-    function renderRecent10DaysPanel() {
-      const bounds = getRecentTenDayBounds(records);
-      const upcoming = records.filter(r => isDateInRecentTenDays(r.date, bounds));
-      const total = upcoming.length;
-      const pendingSub = upcoming.filter(r => r.status === '未交').length;
-      const exported = upcoming.filter(r => r.status === '已出圖').length;
-      const submittedNotExported = total - pendingSub - exported;
-
-      const btn = document.getElementById('recent10DaysBtn');
-      if (btn) {
-        const reportActive = String(config.recent10ReportActive ?? 'false') === 'true';
-        const timerBadge = reportActive ? '｜⏰09:00/14:00' : '';
-        btn.textContent = total > 0
-          ? `📅 近10天交稿及出圖（已出圖 ${exported}/${total}${timerBadge}）`
-          : `📅 近10天交稿及出圖情況${timerBadge}`;
-      }
-
-      const rangeBadge = document.getElementById('recent10RangeBadge');
-      if (rangeBadge) {
-        rangeBadge.textContent = `${bounds.startStr} 至 ${bounds.endStr}`;
-      }
-
-      const pillsEl = document.getElementById('recent10SummaryPills');
-      if (pillsEl) {
-        pillsEl.innerHTML = `
-          <div class="bg-white border border-slate-200 rounded-xl px-3 py-2 flex justify-between items-center">
-            <span class="text-slate-600 font-medium">近 10 天總數</span><b class="text-sm text-slate-900">${total}</b>
-          </div>
-          <div class="bg-red-50 border border-red-200 rounded-xl px-3 py-2 flex justify-between items-center text-red-800">
-            <span class="font-medium">未交稿</span><b class="text-sm">${pendingSub}</b>
-          </div>
-          <div class="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 flex justify-between items-center text-amber-800">
-            <span class="font-medium">已交待出圖</span><b class="text-sm">${submittedNotExported}</b>
-          </div>
-          <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex justify-between items-center text-emerald-800">
-            <span class="font-medium">已生成圖片</span><b class="text-sm">${exported}</b>
-          </div>
-        `;
-      }
-
-      const tbody = document.getElementById('recent10TableBody');
-      if (!tbody) return;
-      if (upcoming.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-xs text-slate-400">近 10 天內暫無排期經文</td></tr>`;
-        return;
-      }
-
-      tbody.innerHTML = upcoming.map(r => {
-        const isSubmitted = r.status !== '未交';
-        const isExported = r.status === '已出圖';
-        const fullStaff = formatFullStaffName(r.staffName, r.staffTitle) || r.assignedStaff || '（未指派）';
-        const changedTag = isStaffChanged(r)
-          ? '<span class="ml-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-800">🔄 調更</span>'
-          : '';
-        const subBadge = isSubmitted
-          ? '<span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-800">✅ 已交稿</span>'
-          : '<span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-red-100 text-red-700">⏳ 未交稿</span>';
-        const imgBadge = isExported
-          ? (r.imageUrl
-              ? `<a href="${r.imageUrl}" target="_blank" class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 hover:underline">🖼️ 已出圖 ↗</a>`
-              : '<span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">🖼️ 已出圖</span>')
-          : '<span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">⚠️ 未出圖</span>';
-        const rowBg = !isSubmitted
-          ? 'bg-red-50/40 hover:bg-red-50/80'
-          : (!isExported ? 'bg-amber-50/30 hover:bg-amber-50/70' : 'hover:bg-emerald-50/40');
-
-        return `
-          <tr class="${rowBg} transition">
-            <td class="py-2.5 px-3 font-mono font-bold text-slate-800 whitespace-nowrap">${r.date} <span class="text-slate-400 font-normal">${getWeekdayLabel(r.date)}</span></td>
-            <td class="py-2.5 px-3 font-medium text-slate-800 whitespace-nowrap">${fullStaff}${changedTag}</td>
-            <td class="py-2.5 px-3 font-serif-tc text-emerald-950 whitespace-nowrap">${r.scriptureRef}</td>
-            <td class="py-2.5 px-3 text-center whitespace-nowrap">${subBadge}</td>
-            <td class="py-2.5 px-3 text-center whitespace-nowrap">${imgBadge}</td>
-            <td class="py-2.5 px-3 text-right whitespace-nowrap">
-              <button type="button" onclick="jumpToAdminFromRecent10('${r.id}')" class="text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition">
-                前往處理 →
-              </button>
-            </td>
-          </tr>
-        `;
-      }).join('');
-    }
-
-    function jumpToAdminFromRecent10(id) {
-      selectAdminRecord(id);
-      const titleEl = document.getElementById('adminEditorTitle');
-      if (titleEl) titleEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-
-    async function selectAdminRecord(id) {
-      selectedAdminRecordId = id;
-      const rec = records.find(r => r.id === id);
-      if (!rec) return;
-      document.getElementById('adminEditorBody').classList.remove('hidden');
-      const parsed = splitNameAndTitle(rec.staffName, rec.staffTitle);
-      document.getElementById('adminEditorTitle').textContent = `校對：${rec.date}｜${rec.scriptureRef}`;
-      document.getElementById('editDate').value = rec.date;
-      document.getElementById('editStaffName').value = parsed.name;
-      document.getElementById('editStaffTitle').value = parsed.title;
-      document.getElementById('editStatus').value = rec.status;
-      document.getElementById('editScriptureRef').value = rec.scriptureRef;
-      document.getElementById('editCardScriptureRef').value = rec.cardScriptureRef || '';
-      document.getElementById('editScriptureText').value = truncateScripture50(rec.cardScriptureText || stripVerseNumbers(rec.scriptureText));
-      document.getElementById('editThemeTitle').value = stripReflectionPrefix(rec.themeTitle || '');
-      document.getElementById('editReflection').value = String(rec.reflection || '').slice(0, MAX_REFLECTION_CHARS);
-
-      const rangeBox = document.getElementById('adminRangeScriptureBox');
-      const rangeLabel = document.getElementById('adminRangeRefLabel');
-      if (rangeLabel) rangeLabel.textContent = formatScriptureRefShort(rec.scriptureRef);
-      if (rangeBox) rangeBox.textContent = rec.scriptureText || '（正在自動載入讀經範圍和合本經文...）';
-
-      const linkEl = document.getElementById('adminDriveFileLink');
-      if (rec.imageUrl) { linkEl.href = rec.imageUrl; linkEl.classList.remove('hidden'); }
-      else { linkEl.classList.add('hidden'); }
-
-      renderAdminList();
-      await ensureQuarterBgLoaded(getQuarterFromDate(rec.date));
-      onAdminFieldInput();
-
-      if ((!rec.scriptureText || !/^\s*\d+\s+/.test(rec.scriptureText)) && rec.scriptureRef) {
-        autoFetchAdminRangeScripture(false);
-      }
-    }
-
-    function toggleAutoReminderPanel() {
-      const panel = document.getElementById('autoReminderPanel');
-      if (!panel) return;
-      panel.classList.toggle('hidden');
-      syncConfigInputs();
-    }
-
-    function toggleRecent10ReportTrigger() {
-      const nextState = String(config.recent10ReportActive ?? 'false') !== 'true';
-      const el = document.getElementById('cfgRecent10ReportEmail');
-      const reportEmail = (el ? el.value : '').trim();
-      if (nextState && !reportEmail && !String(config.adminCcEmail || '').trim()) {
-        if (el) el.focus();
-        return showToast('請先輸入要接收每日彙報的電郵地址！', 'error');
-      }
-      config.recent10ReportEmail = reportEmail;
-
-      if (!IS_GAS_ENV) {
-        config.recent10ReportActive = String(nextState);
-        syncConfigInputs();
-        renderRecent10DaysPanel();
-        showToast(
-          nextState
-            ? `預覽模擬：已開啟每日 09:00 及 14:00「近 10 天交稿及出圖總表」電郵彙報（寄至：${reportEmail || '預設郵箱'}）。`
-            : '預覽模擬：已關閉每日近 10 天電郵彙報。',
-          'success'
-        );
-        return;
-      }
-
-      setLoading(true, nextState ? '正在設定每日 09:00 及 14:00 自動彙報排程...' : '正在關閉每日自動彙報排程...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          config.recent10ReportActive = String(Boolean(res && res.active));
-          syncConfigInputs();
-          renderRecent10DaysPanel();
-          setLoading(false);
-          showToast((res && res.message) || (nextState ? '已開啟每日 09:00 及 14:00 自動彙報！' : '已關閉每日自動彙報。'), 'success');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('設定失敗：' + err.message, 'error');
-        })
-        .toggleRecent10ReportTriggerServer(adminPinSession, nextState, reportEmail);
-    }
-
-    function sendRecent10ReportNow() {
-      const el = document.getElementById('cfgRecent10ReportEmail');
-      const reportEmail = (el ? el.value : '').trim();
-      if (!reportEmail && !String(config.adminCcEmail || '').trim()) {
-        if (el) el.focus();
-        return showToast('請先輸入要接收彙報的電郵地址！', 'error');
-      }
-      config.recent10ReportEmail = reportEmail;
-
-      if (!IS_GAS_ENV) {
-        showToast(`預覽模擬：已將「近 10 天交稿及出圖總表」彙報寄至 ${reportEmail || '預設郵箱'}！`, 'success');
-        return;
-      }
-
-      setLoading(true, '正在整理並寄出「近 10 天交稿及出圖總表」彙報...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          setLoading(false);
-          showToast((res && res.message) || '已成功寄出「近 10 天交稿及出圖總表」彙報！', 'success');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('寄出失敗：' + err.message, 'error');
-        })
-        .sendRecent10ReportNowServer(adminPinSession, reportEmail);
-    }
-
-    function collectReminderEmailSettingsFromUI() {
-      const d1El = document.getElementById('cfgReminderDays1');
-      const d2El = document.getElementById('cfgReminderDays2');
-      const d1Raw = d1El ? d1El.value : '10';
-      const d2Raw = d2El ? d2El.value : '3';
-      config.reminderDays1 = String(Math.max(0, parseInt(d1Raw, 10) || 0));
-      config.reminderDays2 = String(Math.max(0, parseInt(d2Raw, 10) || 0));
-      const senderEl = document.getElementById('cfgSenderFromEmail');
-      const overrideEl = document.getElementById('cfgReminderOverrideEmail');
-      const ccEl = document.getElementById('cfgAdminCcEmail');
-      const sub1El = document.getElementById('cfgReminderSubject1');
-      const body1El = document.getElementById('cfgReminderBody1');
-      const sub2El = document.getElementById('cfgReminderSubject2');
-      const body2El = document.getElementById('cfgReminderBody2');
-
-      config.senderFromEmail = (senderEl ? senderEl.value : '').trim();
-      config.reminderOverrideEmail = (overrideEl ? overrideEl.value : '').trim();
-      config.adminCcEmail = (ccEl ? ccEl.value : '').trim();
-      config.reminderSubject1 = (sub1El ? sub1El.value : '').trim() || DEFAULT_REMINDER_SUBJECT_1;
-      config.reminderBody1 = (body1El ? body1El.value : '').trim() || DEFAULT_REMINDER_BODY_1;
-      config.reminderSubject2 = (sub2El ? sub2El.value : '').trim() || DEFAULT_REMINDER_SUBJECT_2;
-      config.reminderBody2 = (body2El ? body2El.value : '').trim() || DEFAULT_REMINDER_BODY_2;
-    }
-
-    function saveReminderEmailSettings() {
-      collectReminderEmailSettingsFromUI();
-      syncConfigInputs();
-      saveConfigToServer(false);
-    }
-
-    function toggleAutoReminderTrigger() {
-      const nextState = String(config.autoReminderActive ?? 'false') !== 'true';
-      collectReminderEmailSettingsFromUI();
-      const d1Num = parseInt(config.reminderDays1, 10) || 0;
-      const d2Num = parseInt(config.reminderDays2, 10) || 0;
-      if (nextState && d1Num <= 0 && d2Num <= 0) {
-        const el = document.getElementById('cfgReminderDays1');
-        if (el) el.focus();
-        return showToast('請至少設定一個大於 0 的追稿提前天數！', 'error');
-      }
-
-      if (!IS_GAS_ENV) {
-        config.autoReminderActive = String(nextState);
-        syncConfigInputs();
-        const daysLabel = getReminderDaysLabel();
-        showToast(
-          nextState
-            ? (config.reminderOverrideEmail
-                ? `預覽模擬：已開啟${daysLabel}追稿，所有提醒將寄至指定郵箱（${config.reminderOverrideEmail}）。`
-                : `預覽模擬：已開啟「${daysLabel}電郵追稿」（按 StaffEmails 寄給各同工）。`)
-            : '預覽模擬：已關閉自動電郵追稿。',
-          'success'
-        );
-        return;
-      }
-
-      setLoading(true, nextState ? '正在儲存設定及電郵內容並啟用每日自動追稿...' : '正在停用每日自動追稿排程...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          config.autoReminderActive = String(Boolean(res && res.active));
-          syncConfigInputs();
-          setLoading(false);
-          showToast((res && res.message) || (nextState ? '已啟用每日自動追稿！' : '已停用每日自動追稿。'), 'success');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('設定失敗：' + err.message, 'error');
-        })
-        .toggleDailyReminderTriggerServer(adminPinSession, nextState, {
-          reminderDays1: d1Num,
-          reminderDays2: d2Num,
-          senderFromEmail: config.senderFromEmail,
-          reminderOverrideEmail: config.reminderOverrideEmail,
-          adminCcEmail: config.adminCcEmail,
-          reminderSubject1: config.reminderSubject1,
-          reminderBody1: config.reminderBody1,
-          reminderSubject2: config.reminderSubject2,
-          reminderBody2: config.reminderBody2
-        });
-    }
-
-    function onConfigInput() {
-      config.textAlign = document.getElementById('cfgTextAlign').value;
-      config.scriptureFont = document.getElementById('cfgScriptureFont').value;
-      config.reflectionFont = document.getElementById('cfgReflectionFont').value;
-      config.refFontWeight = document.getElementById('cfgRefWeight').value;
-      config.bodyFontWeight = document.getElementById('cfgBodyWeight').value;
-      config.titleFontWeight = document.getElementById('cfgTitleWeight').value;
-      config.reflFontWeight = document.getElementById('cfgReflWeight').value;
-      config.accentColor = document.getElementById('cfgAccentColor').value;
-      config.bodyColor = document.getElementById('cfgBodyColor').value;
-      config.refFontSize = document.getElementById('cfgRefSize').value;
-      config.bodyFontSize = document.getElementById('cfgBodySize').value;
-      config.titleFontSize = document.getElementById('cfgTitleSize').value;
-      config.reflFontSize = document.getElementById('cfgReflSize').value;
-      config.topRatio = document.getElementById('cfgTopRatio').value;
-      config.bottomRatio = document.getElementById('cfgBottomRatio').value;
-      config.showCornerDate = String(document.getElementById('cfgShowCornerDate').checked);
-      config.showVersion = String(document.getElementById('cfgShowVersion').checked);
-      config.showCornerAuthor = String(document.getElementById('cfgShowCornerAuthor').checked);
-      config.notifyOnSubmit = String(document.getElementById('cfgNotifyOnSubmit').checked);
-      config.submitNotifyEmail = document.getElementById('cfgSubmitNotifyEmail').value.trim();
-      syncConfigInputs();
-      onAdminFieldInput();
-    }
-
-    function quickToggleSubmissionNotify() {
-      const nextState = String(config.notifyOnSubmit ?? 'false') !== 'true';
-      config.notifyOnSubmit = String(nextState);
-      if (!config.submitNotifyEmail && config.adminCcEmail) {
-        config.submitNotifyEmail = config.adminCcEmail;
-      }
-      syncConfigInputs();
-
-      if (nextState && !String(config.submitNotifyEmail || '').trim()) {
-        document.getElementById('configPanel').classList.remove('hidden');
-        document.getElementById('cfgSubmitNotifyEmail').focus();
-        showToast('已切換為開啟，請在下方輸入要接收通知的郵箱並按儲存。', 'info');
-        return;
-      }
-      saveConfigToServer(false);
-    }
-
-    function saveConfigToServer(isPreset = false) {
-      if (!IS_GAS_ENV) {
-        savedServerConfigSnapshot = { ...config };
-        showToast('預覽模擬：已套用設定（部署後將寫入 Google Sheet Config）。', 'success');
-        return;
-      }
-      setLoading(true, isPreset ? '正在儲存教會公用預設設定至雲端...' : '正在儲存設定...');
-      google.script.run
-        .withSuccessHandler((saved) => {
-          config = saved;
-          savedServerConfigSnapshot = { ...saved };
-          setLoading(false);
-          showToast(isPreset ? '📌 已將此設定設為教會公用預設（全體同工與出圖已同步）！' : '設定已儲存並同步！', 'success');
-        })
-        .withFailureHandler((err) => { setLoading(false); showToast(err.message, 'error'); })
-        .saveConfigServer(adminPinSession, config);
-    }
-
-    function restoreChurchPresetServer() {
-      config = { ...savedServerConfigSnapshot };
-      syncConfigInputs();
-      onAdminFieldInput();
-      showToast('↩️ 已還原為雲端儲存的「教會公用預設設定」。', 'info');
-    }
-
-    function getReminderDaysLabel() {
-      const d1 = parseInt(config.reminderDays1, 10) || 0;
-      const d2 = parseInt(config.reminderDays2, 10) || 0;
-      const parts = [];
-      if (d1 > 0) parts.push(`${d1}天前`);
-      if (d2 > 0) parts.push(`${d2}天前`);
-      return parts.length > 0 ? parts.join('及') : '自訂天數';
-    }
-
-    function onReminderDaysInput() {
-      const d1El = document.getElementById('cfgReminderDays1');
-      const d2El = document.getElementById('cfgReminderDays2');
-      if (d1El) config.reminderDays1 = String(Math.max(0, parseInt(d1El.value, 10) || 0));
-      if (d2El) config.reminderDays2 = String(Math.max(0, parseInt(d2El.value, 10) || 0));
-      syncConfigInputs();
-    }
-
-    function resetReminderEmailTemplates() {
-      config.reminderSubject1 = DEFAULT_REMINDER_SUBJECT_1;
-      config.reminderBody1 = DEFAULT_REMINDER_BODY_1;
-      config.reminderSubject2 = DEFAULT_REMINDER_SUBJECT_2;
-      config.reminderBody2 = DEFAULT_REMINDER_BODY_2;
-      syncConfigInputs();
-      showToast('↩️ 已還原為預設追稿電郵主旨與內文。', 'info');
-    }
-
-    function applyBossSamplePreset() {
-      Object.assign(config, BOSS_SAMPLE_STYLE);
-      syncConfigInputs();
-      onAdminFieldInput();
-      showToast('🎨 已套用附圖圓體靠左預設排版（請記得按「設為教會公用預設」儲存至雲端）。', 'success');
-    }
-
-    function toggleConfigPanel() {
-      document.getElementById('configPanel')?.classList.toggle('hidden');
-    }
-
-    function openImportModal() {
-      document.getElementById('bulkPasteInput').value = '';
-      document.getElementById('importModal')?.classList.remove('hidden');
-    }
-
-    function closeImportModal() {
-      document.getElementById('importModal')?.classList.add('hidden');
-    }
-
-    function syncConfigInputs() {
-      const setVal = (id, val) => {
-        const el = document.getElementById(id);
-        if (el && document.activeElement !== el) el.value = val;
-      };
-      const setTxt = (id, txt) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = txt;
-      };
-      const setChk = (id, boolVal) => {
-        const el = document.getElementById(id);
-        if (el) el.checked = boolVal;
-      };
-
-      setVal('cfgTextAlign', config.textAlign || 'left');
-      setVal('cfgScriptureFont', config.scriptureFont || 'Zen Maru Gothic');
-      setVal('cfgReflectionFont', config.reflectionFont || 'Zen Maru Gothic');
-      setVal('cfgRefWeight', String(config.refFontWeight || '700'));
-      setVal('cfgBodyWeight', String(config.bodyFontWeight || '700'));
-      setVal('cfgTitleWeight', String(config.titleFontWeight || '900'));
-      setVal('cfgReflWeight', String(config.reflFontWeight || '700'));
-      setVal('cfgAccentColor', config.accentColor || '#C57068');
-      setVal('cfgBodyColor', config.bodyColor || '#C57068');
-
-      const refSize = config.refFontSize || '30';
-      const bodySize = config.bodyFontSize || '42';
-      const titleSize = config.titleFontSize || '54';
-      const reflSize = config.reflFontSize || '38';
-      const topRatio = Number(config.topRatio || 0.185);
-      const bottomRatio = Number(config.bottomRatio || 0.64);
-
-      setVal('cfgRefSize', refSize);
-      setTxt('cfgRefSizeVal', `${refSize}px`);
-      setVal('cfgBodySize', bodySize);
-      setTxt('cfgBodySizeVal', `${bodySize}px`);
-      setVal('cfgTitleSize', titleSize);
-      setTxt('cfgTitleSizeVal', `${titleSize}px`);
-      setVal('cfgReflSize', reflSize);
-      setTxt('cfgReflSizeVal', `${reflSize}px`);
-      setVal('cfgTopRatio', String(topRatio));
-      setTxt('cfgTopRatioVal', `${Math.round(topRatio * 100)}%`);
-      setVal('cfgBottomRatio', String(bottomRatio));
-      setTxt('cfgBottomRatioVal', `${Math.round(bottomRatio * 100)}%`);
-
-      setChk('cfgShowCornerDate', String(config.showCornerDate ?? 'true') !== 'false');
-      setChk('cfgShowVersion', String(config.showVersion ?? 'false') === 'true');
-      setChk('cfgShowCornerAuthor', String(config.showCornerAuthor ?? 'true') !== 'false');
-
-      const notifyOn = String(config.notifyOnSubmit ?? 'false') === 'true';
-      const notifyEmail = String(config.submitNotifyEmail || '').trim();
-      setChk('cfgNotifyOnSubmit', notifyOn);
-      setVal('cfgSubmitNotifyEmail', notifyEmail);
-      const quickNotifyBtn = document.getElementById('quickNotifyToggleBtn');
-      if (quickNotifyBtn) {
-        if (notifyOn) {
-          quickNotifyBtn.className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 transition';
-          quickNotifyBtn.textContent = notifyEmail ? `🔔 交稿通知：已開啟（${notifyEmail}）` : '🔔 交稿通知：已開啟（請填郵箱）';
-        } else {
-          quickNotifyBtn.className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition';
-          quickNotifyBtn.textContent = '🔕 交稿電郵通知：已關閉';
-        }
-      }
-
-      setVal('cfgReminderDays1', config.reminderDays1 !== undefined ? config.reminderDays1 : '10');
-      setVal('cfgReminderDays2', config.reminderDays2 !== undefined ? config.reminderDays2 : '3');
-      setVal('cfgSenderFromEmail', config.senderFromEmail || '');
-      setVal('cfgReminderOverrideEmail', config.reminderOverrideEmail || '');
-      setVal('cfgAdminCcEmail', config.adminCcEmail || '');
-      setVal('cfgReminderSubject1', config.reminderSubject1 || DEFAULT_REMINDER_SUBJECT_1);
-      setVal('cfgReminderBody1', config.reminderBody1 || DEFAULT_REMINDER_BODY_1);
-      setVal('cfgReminderSubject2', config.reminderSubject2 || DEFAULT_REMINDER_SUBJECT_2);
-      setVal('cfgReminderBody2', config.reminderBody2 || DEFAULT_REMINDER_BODY_2);
-      setVal('cfgRecent10ReportEmail', config.recent10ReportEmail || '');
-
-      const reminderOn = String(config.autoReminderActive ?? 'false') === 'true';
-      const daysLabel = getReminderDaysLabel();
-      const autoRemBtn = document.getElementById('autoReminderToggleBtn');
-      const remPill = document.getElementById('reminderStatusPill');
-      const panelRemBtn = document.getElementById('panelReminderToggleBtn');
-      if (autoRemBtn) {
-        autoRemBtn.textContent = reminderOn
-          ? `📧 ${daysLabel}電郵追稿：已開啟（每日09:00）`
-          : `📧 ${daysLabel}電郵追稿：已關閉`;
-      }
-      if (remPill) {
-        remPill.textContent = reminderOn ? '已開啟（每日 09:00 自動執行）' : '已關閉';
-        remPill.className = reminderOn
-          ? 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800'
-          : 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600';
-      }
-      if (panelRemBtn) {
-        panelRemBtn.textContent = reminderOn
-          ? '🔕 停用每日 09:00 自動追稿'
-          : '✅ 儲存設定並開啟每日 09:00 自動追稿';
-      }
-
-      const reportOn = String(config.recent10ReportActive ?? 'false') === 'true';
-      const reportBtn = document.getElementById('recent10ReportToggleBtn');
-      if (reportBtn) {
-        reportBtn.textContent = reportOn
-          ? '✅ 每日 09:00 及 14:00 彙報：已開啟（點擊關閉）'
-          : '⏰ 開啟每日 09:00 及 14:00 自動彙報';
-      }
-    }
-
-    function autoFetchStaffScripture(showNotify = true) {
-      const rec = records.find(r => r.id === selectedStaffRecordId);
-      if (!rec || !rec.scriptureRef) return;
-      if (!IS_GAS_ENV) {
-        if (showNotify) showToast('預覽模擬：部署至 Google Apps Script 後會自動抓取和合本經文。', 'info');
-        return;
-      }
-      const btn = document.getElementById('staffFetchVerseBtn');
-      const origText = btn ? btn.textContent : '';
-      if (btn) { btn.disabled = true; btn.textContent = '載入中...'; }
-
-      google.script.run
-        .withSuccessHandler((verseText) => {
-          if (btn) { btn.disabled = false; btn.textContent = origText; }
-          rec.scriptureText = verseText;
-          document.getElementById('staffCardText').textContent = verseText;
-          const excerptEl = document.getElementById('staffCardExcerptInput');
-          if (excerptEl && !excerptEl.value.trim()) {
-            excerptEl.value = truncateScripture50(stripVerseNumbers(verseText));
-          }
-          onStaffReflectionInput();
-          if (showNotify) showToast(`已自動貼上「${formatScriptureRefShort(rec.scriptureRef)}」讀經範圍經文！`, 'success');
-        })
-        .withFailureHandler((err) => {
-          if (btn) { btn.disabled = false; btn.textContent = origText; }
-          if (!rec.scriptureText) {
-            document.getElementById('staffCardText').textContent = '（未能自動載入經文，請稍後重試或聯絡行政同工）';
-          }
-          if (showNotify) showToast(err.message, 'error');
-        })
-        .fetchBibleVerseServer(rec.scriptureRef);
-    }
-
-    function onAdminFieldInput() {
-      const rec = records.find(r => r.id === selectedAdminRecordId);
-      if (!rec) return;
-      const dateVal = document.getElementById('editDate').value;
-      const parsed = splitNameAndTitle(
-        document.getElementById('editStaffName').value,
-        document.getElementById('editStaffTitle').value
-      );
-      const refVal = document.getElementById('editScriptureRef').value;
-      const cardRefVal = document.getElementById('editCardScriptureRef').value.trim();
-      const textVal = truncateScripture50(document.getElementById('editScriptureText').value);
-      const themeBodyVal = stripReflectionPrefix(document.getElementById('editThemeTitle').value);
-      const reflVal = document.getElementById('editReflection').value.slice(0, MAX_REFLECTION_CHARS);
-
-      const sCounter = document.getElementById('adminScriptureCounter');
-      const tCounter = document.getElementById('adminThemeCounter');
-      const rCounter = document.getElementById('adminReflectionCounter');
-      if (sCounter) sCounter.textContent = `${textVal.length} / ${MAX_SCRIPTURE_CHARS} 字`;
-      if (tCounter) tCounter.textContent = `${themeBodyVal.length} / ${MAX_TITLE_CHARS} 字`;
-      if (rCounter) rCounter.textContent = `${reflVal.length} / ${MAX_REFLECTION_CHARS} 字`;
-
-      renderCardToCanvas(document.getElementById('adminCanvas'), {
-        ...rec,
-        date: dateVal,
-        staffName: parsed.name,
-        staffTitle: parsed.title,
-        scriptureRef: refVal,
-        cardScriptureRef: cardRefVal,
-        scriptureText: textVal,
-        themeTitle: formatReflectionHeading(themeBodyVal),
-        reflection: reflVal
-      }, false);
-    }
-
-    function saveAdminRecordToServer() {
-      const rec = records.find(r => r.id === selectedAdminRecordId);
-      if (!rec) return;
-      const parsed = splitNameAndTitle(
-        document.getElementById('editStaffName').value,
-        document.getElementById('editStaffTitle').value
-      );
-      const payload = {
-        id: rec.id,
-        date: document.getElementById('editDate').value,
-        staffName: parsed.name,
-        staffTitle: parsed.title,
-        status: document.getElementById('editStatus').value,
-        scriptureRef: document.getElementById('editScriptureRef').value.trim(),
-        cardScriptureRef: document.getElementById('editCardScriptureRef').value.trim(),
-        scriptureText: truncateScripture50(document.getElementById('editScriptureText').value),
-        themeTitle: formatReflectionHeading(document.getElementById('editThemeTitle').value),
-        reflection: document.getElementById('editReflection').value.trim().slice(0, MAX_REFLECTION_CHARS)
-      };
-
-      if (!IS_GAS_ENV) {
-        Object.assign(rec, payload, { cardScriptureText: payload.scriptureText });
-        renderProgressDashboard();
-        renderAdminList();
-        showToast('預覽模擬：已儲存校對結果！', 'success');
-        return;
-      }
-
-      setLoading(true, '正在儲存校對結果至 Google Sheet...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          records = res.records || [];
-          renderProgressDashboard();
-          renderAdminList();
-          setLoading(false);
-          showToast('✅ 已儲存校對結果至 Google Sheet！', 'success');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('儲存失敗：' + err.message, 'error');
-        })
-        .saveAdminRecordServer(adminPinSession, payload);
-    }
-
-    async function generateAndSaveToDrive() {
-      const rec = records.find(r => r.id === selectedAdminRecordId);
-      if (!rec) return;
-      const parsed = splitNameAndTitle(
-        document.getElementById('editStaffName').value,
-        document.getElementById('editStaffTitle').value
-      );
-      const cardData = {
-        id: rec.id,
-        date: document.getElementById('editDate').value,
-        staffName: parsed.name,
-        staffTitle: parsed.title,
-        scriptureRef: document.getElementById('editScriptureRef').value.trim(),
-        cardScriptureRef: document.getElementById('editCardScriptureRef').value.trim(),
-        scriptureText: truncateScripture50(document.getElementById('editScriptureText').value),
-        themeTitle: formatReflectionHeading(document.getElementById('editThemeTitle').value),
-        reflection: document.getElementById('editReflection').value.trim().slice(0, MAX_REFLECTION_CHARS)
-      };
-
-      await ensureQuarterBgLoaded(getQuarterFromDate(cardData.date));
-      const offCanvas = document.createElement('canvas');
-      renderCardToCanvas(offCanvas, cardData, false);
-      const dataUrl = offCanvas.toDataURL('image/jpeg', 0.92);
-
-      if (!IS_GAS_ENV) {
-        rec.status = '已出圖';
-        document.getElementById('editStatus').value = '已出圖';
-        renderProgressDashboard();
-        renderAdminList();
-        showToast('預覽模擬：已生成 JPG（部署後將自動存入公用 Google Drive）！', 'success');
-        return;
-      }
-
-      setLoading(true, '正在生成高清 JPG 並存進公用 Google Drive...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          Object.assign(rec, cardData, { status: '已出圖', imageUrl: res.fileUrl, cardScriptureText: cardData.scriptureText });
-          document.getElementById('editStatus').value = '已出圖';
-          const linkEl = document.getElementById('adminDriveFileLink');
-          if (linkEl && res.fileUrl) {
-            linkEl.href = res.fileUrl;
-            linkEl.classList.remove('hidden');
-          }
-          renderProgressDashboard();
-          renderAdminList();
-          setLoading(false);
-          showToast(`☁️ 已成功生成「${res.fileName}」並存進「${res.folderName}」！`, 'success');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('生成出圖失敗：' + err.message, 'error');
-        })
-        .saveGeneratedImageToDrive(adminPinSession, { ...cardData, dataUrl });
-    }
-
-    async function batchSaveAllToDrive() {
-      const list = getFilteredAdminRecords();
-      if (list.length === 0) return showToast('目前篩選條件下沒有可出圖的經文。', 'error');
-      if (!IS_GAS_ENV) {
-        showToast(`預覽模擬：將批量生成 ${list.length} 張金句咭並存入公用 Drive。`, 'info');
-        return;
-      }
-
-      const btn = document.getElementById('batchSaveDriveBtn');
-      const origText = btn ? btn.textContent : '';
-      if (btn) btn.disabled = true;
-
-      try {
-        const offCanvas = document.createElement('canvas');
-        for (let i = 0; i < list.length; i++) {
-          const item = list[i];
-          setLoading(true, `正在批量生成並上傳 (${i + 1} / ${list.length})：${item.date}...`);
-          await ensureQuarterBgLoaded(getQuarterFromDate(item.date));
-          const cardData = {
-            id: item.id,
-            date: item.date,
-            staffName: item.staffName,
-            staffTitle: item.staffTitle,
-            scriptureRef: item.scriptureRef,
-            cardScriptureRef: item.cardScriptureRef || '',
-            scriptureText: truncateScripture50(item.cardScriptureText || stripVerseNumbers(item.scriptureText)),
-            themeTitle: formatReflectionHeading(item.themeTitle),
-            reflection: String(item.reflection || '').slice(0, MAX_REFLECTION_CHARS)
-          };
-          renderCardToCanvas(offCanvas, cardData, false);
-          const dataUrl = offCanvas.toDataURL('image/jpeg', 0.92);
-
-          await new Promise((resolve, reject) => {
-            google.script.run
-              .withSuccessHandler((res) => {
-                item.status = '已出圖';
-                item.imageUrl = res.fileUrl;
-                resolve();
-              })
-              .withFailureHandler(reject)
-              .saveGeneratedImageToDrive(adminPinSession, { ...cardData, dataUrl });
-          });
-        }
-        renderProgressDashboard();
-        renderAdminList();
-        showToast(`✅ 已成功批量生成並存檔 ${list.length} 張金句咭至公用 Drive！`, 'success');
-      } catch (err) {
-        showToast('批量出圖中斷：' + err.message, 'error');
-      } finally {
-        setLoading(false);
-        if (btn) { btn.disabled = false; btn.textContent = origText; }
-      }
-    }
-
-    function deleteCurrentRecord() {
-      const rec = records.find(r => r.id === selectedAdminRecordId);
-      if (!rec) return;
-      if (!IS_GAS_ENV) {
-        records = records.filter(r => r.id !== rec.id);
-        renderProgressDashboard();
-        renderAdminList();
-        showToast('預覽模擬：已刪除該筆經文。', 'info');
-        return;
-      }
-      setLoading(true, '正在刪除經文記錄...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          records = res.records || [];
-          selectedAdminRecordId = records.length > 0 ? records[0].id : null;
-          renderProgressDashboard();
-          renderAdminList();
-          if (selectedAdminRecordId) selectAdminRecord(selectedAdminRecordId);
-          else document.getElementById('adminEditorBody').classList.add('hidden');
-          setLoading(false);
-          showToast('已刪除該筆經文記錄。', 'info');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('刪除失敗：' + err.message, 'error');
-        })
-        .deleteRecordServer(adminPinSession, rec.id);
-    }
-
-    function submitBulkImport(strategy) {
-      const raw = document.getElementById('bulkPasteInput').value.trim();
-      if (!raw) return showToast('請先貼上資料。', 'error');
-      if (!IS_GAS_ENV) return showToast('預覽模式：部署至 Google Apps Script 後會直接匯入 Google Sheet。', 'info');
-      const lines = raw.split(/\r?\n/).filter(l => l.trim());
-      const rows = [];
-      lines.forEach((line, idx) => {
-        const cols = line.includes('\t') ? line.split('\t').map(s => s.trim()) : line.split(',').map(s => s.trim());
-        if (idx === 0 && cols[0].includes('日期')) return;
-        if (cols.length < 3) return;
-        const parsed = splitNameAndTitle(cols[1], '傳道');
-        rows.push({
-          date: cols[0].replace(/\//g, '-'),
-          assignedStaff: formatFullStaffName(parsed.name, parsed.title),
-          staffName: parsed.name,
-          staffTitle: parsed.title,
-          scriptureRef: cols[2],
-          scriptureText: cols[3] || '',
-          reflection: (cols[4] || '').slice(0, 50),
-          themeTitle: (cols[5] || '').slice(0, 16),
-          cardScriptureRef: (cols[6] || '').trim()
-        });
-      });
-
-      if (rows.length === 0) return showToast('尚未解析出有效資料，請確認欄位格式。', 'error');
-      setLoading(true, `正在匯入 ${rows.length} 筆經文至 Google Sheet...`);
-      google.script.run
-        .withSuccessHandler((res) => {
-          records = res.records || [];
-          renderProgressDashboard();
-          renderAdminList();
-          closeImportModal();
-          setLoading(false);
-          showToast(`成功匯入 ${rows.length} 筆經文！`, 'success');
-        })
-        .withFailureHandler((err) => {
-          setLoading(false);
-          showToast('匯入失敗：' + err.message, 'error');
-        })
-        .bulkImportServer(adminPinSession, rows, strategy);
-    }
-
-    /* ==================== Canvas 繪圖引擎（附圖圓體靠左標準版面） ==================== */
-    function drawDefaultSpringMeadowBackground(ctx, W, H) {
-      const unit = W / 1080;
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-      bgGrad.addColorStop(0, '#E7F5E6');
-      bgGrad.addColorStop(0.35, '#F6FBF4');
-      bgGrad.addColorStop(0.70, '#ECF6E9');
-      bgGrad.addColorStop(1, '#DFF0D8');
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, W, H);
-
-      ctx.fillStyle = '#D5E9CC';
-      ctx.beginPath();
-      ctx.ellipse(W * 0.5, H * 0.88, W * 0.78, H * 0.22, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.save();
-      ctx.fillStyle = '#F7C9C5';
-      ctx.beginPath();
-      ctx.roundRect(W * 0.395, H * 0.048, W * 0.21, H * 0.056, 36 * unit);
-      ctx.fill();
-
-      ctx.fillStyle = '#C57068';
-      ctx.font = `900 ${Math.round(42 * unit)}px "Zen Maru Gothic", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('樂享聖言', W * 0.5, H * 0.076);
-
-      ctx.fillStyle = '#C57068';
-      ctx.font = `700 ${Math.round(32 * unit)}px "Zen Maru Gothic", sans-serif`;
-      ctx.fillText('讀經・祈禱・行動', W * 0.5, H * 0.962);
-      ctx.restore();
-    }
-
-    function wrapTextLines(ctx, text, maxWidth) {
-      const lines = [];
-      for (const p of String(text || '').split('\n')) {
-        let line = '';
-        for (let i = 0; i < p.length; i++) {
-          const test = line + p[i];
-          if (ctx.measureText(test).width > maxWidth && line.length > 0) {
-            lines.push(line);
-            line = p[i];
-          } else {
-            line = test;
-          }
-        }
-        if (line) lines.push(line);
-      }
-      return lines;
-    }
-
-    function renderCardToCanvas(canvas, data, drawWatermark = false) {
-      if (!canvas) return false;
-      const qKey = getQuarterFromDate(data.date);
-      const bgImg = quarterBgCache[qKey];
-      const W = bgImg ? bgImg.naturalWidth : 1080;
-      const H = bgImg ? bgImg.naturalHeight : 1350;
-      canvas.width = W;
-      canvas.height = H;
-      const ctx = canvas.getContext('2d');
-
-      if (bgImg) {
-        ctx.drawImage(bgImg, 0, 0, W, H);
-      } else {
-        drawDefaultSpringMeadowBackground(ctx, W, H);
-      }
-
-      const unit = W / 1080;
-      const isCentered = (config.textAlign || 'left') === 'center';
-      const marginX = W * Number(config.sideMargin || 0.10);
-      const maxWidth = W - marginX * 2;
-      const anchorX = isCentered ? W / 2 : marginX;
-      let cursorY = H * Number(config.topRatio || 0.185);
-      const maxBottomY = H * Number(config.bottomRatio || 0.64);
-
-      const refSize = Math.round(Number(config.refFontSize || 30) * unit);
-      const bodySize = Math.round(Number(config.bodyFontSize || 42) * unit);
-      const titleSize = Math.round(Number(config.titleFontSize || 54) * unit);
-      const reflSize = Math.round(Number(config.reflFontSize || 38) * unit);
-      const authorSize = Math.round(Number(config.authorFontSize || 28) * unit);
-      const lineMult = Number(config.lineHeight || 1.52);
-
-      const accentColor = config.accentColor || '#C57068';
-      const bodyColor = config.bodyColor || '#C57068';
-      const sFont = `"${config.scriptureFont || 'Zen Maru Gothic'}", "Zen Maru Gothic", "Noto Sans TC", sans-serif`;
-      const rFont = `"${config.reflectionFont || 'Zen Maru Gothic'}", "Zen Maru Gothic", "Noto Sans TC", sans-serif`;
-
-      // 1. 右上角日期（2027.01.01）
-      const showDate = String(config.showCornerDate ?? 'true') !== 'false';
-      if (showDate && data.date) {
-        ctx.save();
-        const dateSize = Math.round(32 * unit);
-        ctx.font = `700 ${dateSize}px ${sFont}`;
-        ctx.fillStyle = accentColor;
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(formatDotDate(data.date), W - marginX, H * 0.076);
-        ctx.restore();
-      }
-
-      // 2. 頂部置中讀經範圍（約3:1-16）
-      const topRefRaw = formatScriptureRefCompact(data.scriptureRef || '');
-      if (topRefRaw) {
-        ctx.save();
-        const showVer = String(config.showVersion ?? 'false') === 'true';
-        const topRefText = showVer ? `${topRefRaw}（新標點和合本）` : topRefRaw;
-        ctx.font = `${config.refFontWeight || '700'} ${refSize}px ${sFont}`;
-        ctx.fillStyle = accentColor;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(topRefText, W / 2, H * 0.136);
-        ctx.restore();
-      }
-
-      // 3. 「是日金句:」與金句內文
-      ctx.textBaseline = 'top';
-      ctx.textAlign = isCentered ? 'center' : 'left';
-
-      ctx.font = `${config.bodyFontWeight || '700'} ${bodySize}px ${sFont}`;
-      ctx.fillStyle = accentColor;
-      ctx.fillText('是日金句:', anchorX, cursorY);
-      cursorY += bodySize * 1.38;
-
-      ctx.font = `${config.bodyFontWeight || '700'} ${bodySize}px ${sFont}`;
-      ctx.fillStyle = bodyColor;
-      const verseText = truncateScripture50(data.scriptureText || '');
-      for (const line of wrapTextLines(ctx, verseText, maxWidth)) {
-        ctx.fillText(line, anchorX, cursorY);
-        cursorY += bodySize * lineMult;
-      }
-
-      // 4. 金句出處（約3:16，位於金句下方靠左）
-      const verseRefText = formatScriptureRefCompact(data.cardScriptureRef || data.scriptureRef || '');
-      if (verseRefText) {
-        cursorY += 4 * unit;
-        ctx.font = `${config.authorFontWeight || '700'} ${authorSize}px ${sFont}`;
-        ctx.fillStyle = accentColor;
-        ctx.fillText(verseRefText, anchorX, cursorY);
-        cursorY += authorSize * 1.45;
-      }
-
-      // 5. 水平分隔線
-      cursorY += 28 * unit;
-      ctx.save();
-      ctx.strokeStyle = accentColor;
-      ctx.globalAlpha = 0.35;
-      ctx.lineWidth = Math.max(2, 2.5 * unit);
-      ctx.beginPath();
-      ctx.moveTo(marginX, cursorY);
-      ctx.lineTo(W - marginX, cursorY);
-      ctx.stroke();
-      ctx.restore();
-      cursorY += 54 * unit;
-
-      // 6. 反思大標題（強制包含「反思：」）
-      const headingText = formatReflectionHeading(data.themeTitle);
-      ctx.font = `${config.titleFontWeight || '900'} ${titleSize}px ${sFont}`;
-      ctx.fillStyle = accentColor;
-      for (const line of wrapTextLines(ctx, headingText, maxWidth)) {
-        ctx.fillText(line, anchorX, cursorY);
-        cursorY += titleSize * 1.32;
-      }
-      cursorY += 16 * unit;
-
-      // 7. 反思問題內文
-      const hasRefl = Boolean(data.reflection && data.reflection.trim());
-      const reflDisplay = hasRefl ? data.reflection.trim() : '（待同工輸入反思問題...）';
-      ctx.font = `${config.reflFontWeight || '700'} ${reflSize}px ${rFont}`;
-      ctx.fillStyle = hasRefl ? bodyColor : '#94A3B8';
-      for (const line of wrapTextLines(ctx, reflDisplay, maxWidth)) {
-        ctx.fillText(line, anchorX, cursorY);
-        cursorY += reflSize * lineMult;
-      }
-
-      // 8. 同工署名（位於反思問題正下方靠左）
-      const showAuthor = String(config.showCornerAuthor ?? 'true') !== 'false';
-      const authorLabel = formatFullStaffName(data.staffName, data.staffTitle);
-      if (showAuthor && authorLabel) {
-        cursorY += 10 * unit;
-        ctx.font = `${config.authorFontWeight || '700'} ${authorSize}px ${rFont}`;
-        ctx.fillStyle = accentColor;
-        ctx.fillText(authorLabel, anchorX, cursorY);
-        cursorY += authorSize * 1.4;
-      }
-
-      // 9. 同工端預覽浮水印
-      if (drawWatermark) {
-        ctx.save();
-        const wmSize = Math.round(52 * unit);
-        ctx.font = `700 ${wmSize}px "Noto Sans TC", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.translate(W / 2, H / 2);
-        ctx.rotate(-28 * Math.PI / 180);
-        for (let y = -H; y <= H; y += 260 * unit) {
-          for (let x = -W; x <= W; x += 380 * unit) {
-            ctx.lineWidth = Math.max(2, 4 * unit);
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-            ctx.strokeText('僅供預覽', x, y);
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
-            ctx.fillText('僅供預覽', x, y);
-          }
-        }
-        ctx.restore();
-      }
-
-      return cursorY > maxBottomY;
-    }
-  </script>
-</body>
-</html>
+    const subjectTpl = isSecondUrgent
+      ? (cfg.reminderSubject2 || DEFAULT_REMINDER_SUBJECT_2)
+      : (cfg.reminderSubject1 || DEFAULT_REMINDER_SUBJECT_1);
+    const bodyTpl = isSecondUrgent
+      ? (cfg.reminderBody2 || DEFAULT_REMINDER_BODY_2)
+      : (cfg.reminderBody1 || DEFAULT_REMINDER_BODY_1);
+
+    const subject = applyTemplateVars_(subjectTpl, vars);
+    const bodyText = applyTemplateVars_(bodyTpl, vars);
+    const bodyHtmlParagraphs = escapeHtmlServer_(bodyText).replace(/\r?\n/g, '<br/>');
+
+    const staffLink = baseUrl ? `${baseUrl}?staff=${encodeURIComponent(cleanName)}` : '';
+    const html = `
+      <div style="font-family:sans-serif;line-height:1.7;color:#1e293b;">
+        <div>${bodyHtmlParagraphs}</div>
+        ${staffLink ? `<p style="margin-top:16px;"><a href="${staffLink}" style="display:inline-block;background:${isSecondUrgent ? '#dc2626' : '#1e4620'};color:#ffffff;padding:10px 18px;text-decoration:none;border-radius:8px;font-weight:bold;">✍️ 立即前往個人填寫頁</a></p>` : ''}
+      </div>
+    `;
+    sendEmailWithSender_(recipient, subject, html, isSecondUrgent ? adminCc : '');
+  }
+}
+
+function toggleRecent10ReportTriggerServer(pin, enable, reportEmail) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  if (reportEmail !== undefined) {
+    saveConfigServer(pin, { recent10ReportEmail: String(reportEmail || '').trim() });
+  }
+  ScriptApp.getProjectTriggers().forEach(t => {
+    if (t.getHandlerFunction() === 'sendRecent10DaysSummaryReport') ScriptApp.deleteTrigger(t);
+  });
+  if (enable) {
+    ScriptApp.newTrigger('sendRecent10DaysSummaryReport').timeBased().everyDays(1).atHour(9).create();
+    ScriptApp.newTrigger('sendRecent10DaysSummaryReport').timeBased().everyDays(1).atHour(14).create();
+    return { active: true, message: '✅ 已開啟每日 09:00 及 14:00「近 10 天交稿及出圖總表」電郵彙報！' };
+  }
+  return { active: false, message: '🔕 已關閉每日自動彙報排程。' };
+}
+
+function sendRecent10ReportNowServer(pin, reportEmail) {
+  if (!verifyAdminPin(pin)) throw new Error('驗證失敗');
+  if (reportEmail !== undefined) {
+    saveConfigServer(pin, { recent10ReportEmail: String(reportEmail || '').trim() });
+  }
+  sendRecent10DaysSummaryReport();
+  return { message: '✅ 已成功寄出「近 10 天交稿及出圖總表」彙報電郵！' };
+}
+
+function sendRecent10DaysSummaryReport() {
+  const cfg = getConfigMap_(false);
+  const to = String(cfg.recent10ReportEmail || cfg.adminCcEmail || '').trim();
+  if (!to) return;
+
+  const all = getInitialData().records || [];
+  const tz = Session.getScriptTimeZone();
+  const now = new Date();
+  const startStr = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  const endStr = Utilities.formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 9), tz, 'yyyy-MM-dd');
+
+  const upcoming = all.filter(r => r.date >= startStr && r.date <= endStr);
+  const pendingCount = upcoming.filter(r => r.status === '未交').length;
+  const exportedCount = upcoming.filter(r => r.status === '已出圖').length;
+
+  const rowsHtml = upcoming.map(r => `
+    <tr>
+      <td style="padding:6px 10px;border:1px solid #cbd5e1;">${r.date}</td>
+      <td style="padding:6px 10px;border:1px solid #cbd5e1;">${r.staffName}${r.staffTitle}</td>
+      <td style="padding:6px 10px;border:1px solid #cbd5e1;">${r.scriptureRef}</td>
+      <td style="padding:6px 10px;border:1px solid #cbd5e1;font-weight:bold;">${r.status}</td>
+    </tr>
+  `).join('');
+
+  const html = `
+    <div style="font-family:sans-serif;color:#1e293b;">
+      <h3 style="color:#1e4620;">📅 近 10 天交稿及出圖總表（${startStr} 至 ${endStr}）</h3>
+      <p>共 <strong>${upcoming.length}</strong> 天 ｜ 未交稿：<strong>${pendingCount}</strong> ｜ 已出圖：<strong>${exportedCount}</strong></p>
+      <table style="border-collapse:collapse;width:100%;font-size:13px;">
+        <tr style="background:#f1f5f9;">
+          <th style="padding:6px 10px;border:1px solid #cbd5e1;text-align:left;">日期</th>
+          <th style="padding:6px 10px;border:1px solid #cbd5e1;text-align:left;">負責同工</th>
+          <th style="padding:6px 10px;border:1px solid #cbd5e1;text-align:left;">經文</th>
+          <th style="padding:6px 10px;border:1px solid #cbd5e1;text-align:left;">目前狀態</th>
+        </tr>
+        ${rowsHtml || '<tr><td colspan="4" style="padding:8px;border:1px solid #cbd5e1;">近 10 天暫無排期</td></tr>'}
+      </table>
+    </div>
+  `;
+  sendEmailWithSender_(to, `【樂享聖言進度彙報】近10天交稿及出圖總表（${startStr}）`, html, '');
+}
