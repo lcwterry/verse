@@ -763,19 +763,39 @@
                 <div class="flex gap-2">
                   <input id="editScriptureRef" type="text" oninput="onAdminFieldInput()" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm" />
                   <button
-                    id="adminFetchVerseBtn"
+                    id="adminFetchRangeBtn"
                     type="button"
-                    onclick="autoFetchAdminScripture()"
+                    onclick="autoFetchAdminRangeScripture(true)"
                     class="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 whitespace-nowrap transition"
                   >
-                    📖 自動貼上經文
+                    📖 自動貼上範圍經文
                   </button>
                 </div>
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-600 mb-1">所選金句節數（如：約3:16）</label>
-                <input id="editCardScriptureRef" type="text" oninput="onAdminFieldInput()" placeholder="留空則同左欄" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                <div class="flex gap-1.5">
+                  <input id="editCardScriptureRef" type="text" oninput="onAdminFieldInput()" placeholder="留空則同左欄" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                  <button
+                    id="adminFetchVerseBtn"
+                    type="button"
+                    onclick="autoFetchAdminScripture()"
+                    title="依所選金句節數自動抓取金句"
+                    class="px-2.5 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 whitespace-nowrap transition"
+                  >
+                    抓取金句
+                  </button>
+                </div>
               </div>
+            </div>
+
+            <!-- 讀經範圍全文（含節數，供行政核對與篩選） -->
+            <div class="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3 space-y-1.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold text-emerald-900">📖 讀經範圍經文（已列出節數，供核對及篩選）</span>
+                <span id="adminRangeRefLabel" class="font-bold text-emerald-700"></span>
+              </div>
+              <div id="adminRangeScriptureBox" class="font-serif-tc text-xs sm:text-sm leading-relaxed text-slate-800 whitespace-pre-line max-h-40 overflow-y-auto pr-1">（尚未載入讀經範圍經文）</div>
             </div>
 
             <div>
@@ -1614,49 +1634,49 @@
       onStaffReflectionInput();
     }
 
-    function autoFetchStaffScripture(showNotify = true) {
-      const rec = records.find(r => r.id === selectedStaffRecordId);
-      if (!rec || !rec.scriptureRef) return;
-      if (!IS_GAS_ENV) {
-        if (showNotify) showToast('預覽模式：部署至 Google Apps Script 後會自動從雲端抓取和合本經文。', 'info');
+    function autoFetchAdminRangeScripture(showNotify = true) {
+      const rec = records.find(r => r.id === selectedAdminRecordId);
+      const refVal = document.getElementById('editScriptureRef').value.trim();
+      if (!refVal) {
+        if (showNotify) showToast('請先輸入讀經範圍（例如：約3:1-16）。', 'error');
         return;
       }
-      const btn = document.getElementById('staffFetchVerseBtn');
+      const box = document.getElementById('adminRangeScriptureBox');
+      const label = document.getElementById('adminRangeRefLabel');
+      if (label) label.textContent = formatScriptureRefShort(refVal);
+      if (!IS_GAS_ENV) {
+        if (showNotify) showToast('預覽模式：部署至 Google Apps Script 後會自動抓取範圍經文。', 'info');
+        return;
+      }
+      const btn = document.getElementById('adminFetchRangeBtn');
       const origText = btn ? btn.textContent : '';
       if (btn) { btn.disabled = true; btn.textContent = '載入中...'; }
+      if (box && !box.textContent.trim()) box.textContent = '（正在載入讀經範圍和合本經文...）';
 
       google.script.run
         .withSuccessHandler((verseText) => {
           if (btn) { btn.disabled = false; btn.textContent = origText; }
-          rec.scriptureText = verseText;
-          document.getElementById('staffCardText').textContent = verseText;
-          const cleanNoNum = stripVerseNumbers(verseText);
-          const excerptEl = document.getElementById('staffCardExcerptInput');
-          if (excerptEl && (!excerptEl.value.trim() || showNotify)) {
-            excerptEl.value = truncateScripture50(cleanNoNum);
+          if (rec) rec.scriptureText = verseText;
+          if (box) box.textContent = verseText;
+          const curExcerpt = document.getElementById('editScriptureText');
+          if (curExcerpt && !curExcerpt.value.trim()) {
+            curExcerpt.value = truncateScripture50(stripVerseNumbers(verseText));
+            onAdminFieldInput();
           }
-          onStaffReflectionInput();
-          if (showNotify) {
-            const msg = cleanNoNum.length > MAX_SCRIPTURE_CHARS
-              ? '已貼上讀經範圍經文（含節數）！請在「2️⃣ 從讀經範圍選出金句」自行篩選 50 字內核心金句。'
-              : `已自動貼上「${formatScriptureRefShort(rec.scriptureRef)}」和合本經文！`;
-            showToast(msg, 'success');
-          }
+          if (showNotify) showToast(`已自動貼上「${refVal}」讀經範圍經文（含節數）！`, 'success');
         })
         .withFailureHandler((err) => {
           if (btn) { btn.disabled = false; btn.textContent = origText; }
-          if (!rec.scriptureText) {
-            document.getElementById('staffCardText').textContent = '（暫未能自動載入經文，請聯絡行政同工）';
-          }
+          if (box && (!rec || !rec.scriptureText)) box.textContent = '（未能自動載入讀經範圍經文，請檢查格式如 約3:1-16）';
           if (showNotify) showToast(err.message, 'error');
         })
-        .fetchBibleVerseServer(rec.scriptureRef);
+        .fetchBibleVerseServer(refVal);
     }
 
     function autoFetchAdminScripture() {
       const cardRefVal = (document.getElementById('editCardScriptureRef').value || '').trim();
       const refVal = cardRefVal || document.getElementById('editScriptureRef').value.trim();
-      if (!refVal) return showToast('請先輸入經文（例如：約3:16）。', 'error');
+      if (!refVal) return showToast('請先輸入所選金句節數（例如：約3:16）。', 'error');
       if (!IS_GAS_ENV) return showToast('預覽模式：部署至 Google Apps Script 後會自動抓取經文。', 'info');
       const btn = document.getElementById('adminFetchVerseBtn');
       const origText = btn.textContent;
@@ -1669,7 +1689,7 @@
           btn.textContent = origText;
           document.getElementById('editScriptureText').value = truncateScripture50(stripVerseNumbers(verseText));
           onAdminFieldInput();
-          showToast(`已自動貼上「${refVal}」和合本經文（已去除節數並限 50 字內，請核對後按儲存）。`, 'success');
+          showToast(`已自動貼上「${refVal}」金句（已去除節數並限 50 字內，請核對後按儲存）。`, 'success');
         })
         .withFailureHandler((err) => {
           btn.disabled = false;
@@ -2070,6 +2090,11 @@
       document.getElementById('editThemeTitle').value = stripReflectionPrefix(rec.themeTitle || '');
       document.getElementById('editReflection').value = String(rec.reflection || '').slice(0, MAX_REFLECTION_CHARS);
 
+      const rangeBox = document.getElementById('adminRangeScriptureBox');
+      const rangeLabel = document.getElementById('adminRangeRefLabel');
+      if (rangeLabel) rangeLabel.textContent = formatScriptureRefShort(rec.scriptureRef);
+      if (rangeBox) rangeBox.textContent = rec.scriptureText || '（正在自動載入讀經範圍和合本經文...）';
+
       const linkEl = document.getElementById('adminDriveFileLink');
       if (rec.imageUrl) { linkEl.href = rec.imageUrl; linkEl.classList.remove('hidden'); }
       else { linkEl.classList.add('hidden'); }
@@ -2077,317 +2102,9 @@
       renderAdminList();
       await ensureQuarterBgLoaded(getQuarterFromDate(rec.date));
       onAdminFieldInput();
-    }
 
-    function onAdminFieldInput() {
-      if (!selectedAdminRecordId) return;
-      const parsed = splitNameAndTitle(document.getElementById('editStaffName').value, document.getElementById('editStaffTitle').value);
-      const rawScriptureText = document.getElementById('editScriptureText').value;
-      const limitedScriptureText = truncateScripture50(rawScriptureText);
-      const themeBodyVal = stripReflectionPrefix(document.getElementById('editThemeTitle').value);
-      const reflVal = document.getElementById('editReflection').value.slice(0, MAX_REFLECTION_CHARS);
-
-      const sCounter = document.getElementById('adminScriptureCounter');
-      if (sCounter) sCounter.textContent = `${limitedScriptureText.length} / 50 字`;
-      const tCounter = document.getElementById('adminThemeCounter');
-      if (tCounter) tCounter.textContent = `${themeBodyVal.length} / ${MAX_TITLE_CHARS} 字`;
-      const rCounter = document.getElementById('adminReflectionCounter');
-      if (rCounter) rCounter.textContent = `${reflVal.length} / ${MAX_REFLECTION_CHARS} 字`;
-
-      renderCardToCanvas(document.getElementById('adminCanvas'), {
-        date: document.getElementById('editDate').value,
-        staffName: parsed.name,
-        staffTitle: parsed.title,
-        scriptureRef: document.getElementById('editScriptureRef').value,
-        cardScriptureRef: document.getElementById('editCardScriptureRef').value,
-        scriptureText: limitedScriptureText,
-        themeTitle: formatReflectionHeading(themeBodyVal),
-        reflection: reflVal
-      }, false);
-    }
-
-    function saveAdminRecordToServer() {
-      const rec = records.find(r => r.id === selectedAdminRecordId);
-      if (!rec) return;
-      const parsed = splitNameAndTitle(document.getElementById('editStaffName').value, document.getElementById('editStaffTitle').value);
-      const updated = {
-        ...rec,
-        date: document.getElementById('editDate').value,
-        staffName: parsed.name,
-        staffTitle: parsed.title,
-        status: document.getElementById('editStatus').value,
-        scriptureRef: document.getElementById('editScriptureRef').value.trim(),
-        cardScriptureRef: document.getElementById('editCardScriptureRef').value.trim(),
-        scriptureText: truncateScripture50(document.getElementById('editScriptureText').value),
-        themeTitle: formatReflectionHeading(document.getElementById('editThemeTitle').value),
-        reflection: document.getElementById('editReflection').value.trim().slice(0, MAX_REFLECTION_CHARS)
-      };
-      if (!IS_GAS_ENV) {
-        Object.assign(rec, updated);
-        renderProgressDashboard();
-        renderAdminList();
-        showToast('預覽模擬：已儲存校對結果！', 'success');
-        return;
-      }
-      setLoading(true, '正在儲存至 Google Sheet...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          records = res.records || [];
-          renderProgressDashboard();
-          renderAdminList();
-          setLoading(false);
-          showToast('已儲存校對結果！', 'success');
-        })
-        .withFailureHandler((err) => { setLoading(false); showToast(err.message, 'error'); })
-        .saveAdminRecordServer(adminPinSession, updated);
-    }
-
-    async function generateAndSaveToDrive() {
-      const rec = records.find(r => r.id === selectedAdminRecordId);
-      if (!rec) return;
-      if (!IS_GAS_ENV) return showToast('預覽模式：部署至 Google Apps Script 後會直接存入公用 Google Drive。', 'info');
-      const parsed = splitNameAndTitle(document.getElementById('editStaffName').value, document.getElementById('editStaffTitle').value);
-      const draft = {
-        id: rec.id,
-        date: document.getElementById('editDate').value,
-        staffName: parsed.name,
-        staffTitle: parsed.title,
-        scriptureRef: document.getElementById('editScriptureRef').value.trim(),
-        cardScriptureRef: document.getElementById('editCardScriptureRef').value.trim(),
-        scriptureText: truncateScripture50(document.getElementById('editScriptureText').value),
-        themeTitle: formatReflectionHeading(document.getElementById('editThemeTitle').value),
-        reflection: document.getElementById('editReflection').value.trim().slice(0, MAX_REFLECTION_CHARS)
-      };
-
-      await ensureQuarterBgLoaded(getQuarterFromDate(draft.date));
-      const offCanvas = document.createElement('canvas');
-      renderCardToCanvas(offCanvas, draft, false);
-      const dataUrl = offCanvas.toDataURL('image/jpeg', 0.92);
-
-      setLoading(true, '正在生成 JPG 並存入公用 Google Drive...');
-      google.script.run
-        .withSuccessHandler(async (info) => {
-          await reloadFromServer();
-          showToast(`已存檔至公用 Drive（${info.folderName}/${info.fileName}）！`, 'success');
-        })
-        .withFailureHandler((err) => { setLoading(false); showToast(err.message, 'error'); })
-        .saveGeneratedImageToDrive(adminPinSession, { ...draft, dataUrl });
-    }
-
-    async function batchSaveAllToDrive() {
-      if (!IS_GAS_ENV) return showToast('預覽模式：部署至 Google Apps Script 後可批量存入公用 Google Drive。', 'info');
-      const list = getFilteredAdminRecords();
-      if (list.length === 0) return showToast('目前沒有可生成的經文。', 'error');
-      const offCanvas = document.createElement('canvas');
-
-      for (let i = 0; i < list.length; i++) {
-        const item = list[i];
-        setLoading(true, `正在生成並存檔至公用 Drive (${i + 1}/${list.length})：${item.date}...`);
-        await ensureQuarterBgLoaded(getQuarterFromDate(item.date));
-        renderCardToCanvas(offCanvas, {
-          ...item,
-          scriptureText: truncateScripture50(item.cardScriptureText || item.scriptureText)
-        }, false);
-        const dataUrl = offCanvas.toDataURL('image/jpeg', 0.92);
-
-        await new Promise((resolve, reject) => {
-          google.script.run
-            .withSuccessHandler(resolve)
-            .withFailureHandler(reject)
-            .saveGeneratedImageToDrive(adminPinSession, { ...item, dataUrl });
-        });
-      }
-      await reloadFromServer();
-      showToast(`已完成！共 ${list.length} 張金句咭已存入公用 Google Drive。`, 'success');
-    }
-
-    function deleteCurrentRecord() {
-      if (!selectedAdminRecordId) return;
-      if (!IS_GAS_ENV) {
-        records = records.filter(r => r.id !== selectedAdminRecordId);
-        selectedAdminRecordId = records.length > 0 ? records[0].id : null;
-        renderProgressDashboard();
-        renderAdminList();
-        if (selectedAdminRecordId) selectAdminRecord(selectedAdminRecordId);
-        showToast('預覽模擬：已刪除該筆經文。', 'info');
-        return;
-      }
-      setLoading(true, '正在刪除...');
-      google.script.run
-        .withSuccessHandler((res) => {
-          records = res.records || [];
-          selectedAdminRecordId = records.length > 0 ? records[0].id : null;
-          renderProgressDashboard();
-          renderAdminList();
-          if (selectedAdminRecordId) selectAdminRecord(selectedAdminRecordId);
-          setLoading(false);
-          showToast('已刪除該筆經文。', 'info');
-        })
-        .withFailureHandler((err) => { setLoading(false); showToast(err.message, 'error'); })
-        .deleteRecordServer(adminPinSession, selectedAdminRecordId);
-    }
-
-    /* ==================== Config 與匯入 ==================== */
-    function toggleConfigPanel() { document.getElementById('configPanel').classList.toggle('hidden'); }
-    function openImportModal() { document.getElementById('importModal').classList.remove('hidden'); }
-    function closeImportModal() { document.getElementById('importModal').classList.add('hidden'); }
-
-    function applyBossSamplePreset() {
-      Object.assign(config, BOSS_SAMPLE_STYLE);
-      syncConfigInputs();
-      onAdminFieldInput();
-      showToast('🎨 已套用附圖圓體靠左預設排版！請按「📌 設為教會公用預設」儲存至雲端。', 'success');
-    }
-
-    function getReminderDaysLabel() {
-      const d1 = parseInt(config.reminderDays1 !== undefined ? config.reminderDays1 : '10', 10) || 0;
-      const d2 = parseInt(config.reminderDays2 !== undefined ? config.reminderDays2 : '3', 10) || 0;
-      const parts = [];
-      if (d1 > 0) parts.push(`${d1}天前`);
-      if (d2 > 0) parts.push(`${d2}天前`);
-      return parts.length > 0 ? parts.join('及') : '自訂天數';
-    }
-
-    function onReminderDaysInput() {
-      const d1El = document.getElementById('cfgReminderDays1');
-      const d2El = document.getElementById('cfgReminderDays2');
-      const d1Val = d1El ? d1El.value : '';
-      const d2Val = d2El ? d2El.value : '';
-      config.reminderDays1 = d1Val === '' ? '0' : String(Math.max(0, parseInt(d1Val, 10) || 0));
-      config.reminderDays2 = d2Val === '' ? '0' : String(Math.max(0, parseInt(d2Val, 10) || 0));
-      syncConfigInputs();
-    }
-
-    function resetReminderEmailTemplates() {
-      config.reminderSubject1 = DEFAULT_REMINDER_SUBJECT_1;
-      config.reminderBody1 = DEFAULT_REMINDER_BODY_1;
-      config.reminderSubject2 = DEFAULT_REMINDER_SUBJECT_2;
-      config.reminderBody2 = DEFAULT_REMINDER_BODY_2;
-      const s1 = document.getElementById('cfgReminderSubject1');
-      const b1 = document.getElementById('cfgReminderBody1');
-      const s2 = document.getElementById('cfgReminderSubject2');
-      const b2 = document.getElementById('cfgReminderBody2');
-      if (s1) s1.value = DEFAULT_REMINDER_SUBJECT_1;
-      if (b1) b1.value = DEFAULT_REMINDER_BODY_1;
-      if (s2) s2.value = DEFAULT_REMINDER_SUBJECT_2;
-      if (b2) b2.value = DEFAULT_REMINDER_BODY_2;
-      showToast('已還原為預設追稿電郵文字（記得按「儲存」套用）。', 'info');
-    }
-
-    function syncConfigInputs() {
-      document.getElementById('cfgTextAlign').value = config.textAlign || 'left';
-      document.getElementById('cfgScriptureFont').value = config.scriptureFont || 'Zen Maru Gothic';
-      document.getElementById('cfgReflectionFont').value = config.reflectionFont || 'Zen Maru Gothic';
-      document.getElementById('cfgRefWeight').value = config.refFontWeight || '700';
-      document.getElementById('cfgBodyWeight').value = config.bodyFontWeight || '700';
-      document.getElementById('cfgTitleWeight').value = config.titleFontWeight || '900';
-      document.getElementById('cfgReflWeight').value = config.reflFontWeight || '700';
-      document.getElementById('cfgAccentColor').value = config.accentColor || '#C57068';
-      document.getElementById('cfgBodyColor').value = config.bodyColor || '#C57068';
-      document.getElementById('cfgRefSize').value = config.refFontSize || 30;
-      document.getElementById('cfgRefSizeVal').textContent = `${config.refFontSize || 30}px`;
-      document.getElementById('cfgBodySize').value = config.bodyFontSize || 42;
-      document.getElementById('cfgBodySizeVal').textContent = `${config.bodyFontSize || 42}px`;
-      document.getElementById('cfgTitleSize').value = config.titleFontSize || 54;
-      document.getElementById('cfgTitleSizeVal').textContent = `${config.titleFontSize || 54}px`;
-      document.getElementById('cfgReflSize').value = config.reflFontSize || 38;
-      document.getElementById('cfgReflSizeVal').textContent = `${config.reflFontSize || 38}px`;
-      document.getElementById('cfgTopRatio').value = config.topRatio || 0.185;
-      document.getElementById('cfgTopRatioVal').textContent = `${Math.round((config.topRatio || 0.185) * 100)}%`;
-      document.getElementById('cfgBottomRatio').value = config.bottomRatio || 0.64;
-      document.getElementById('cfgBottomRatioVal').textContent = `${Math.round((config.bottomRatio || 0.64) * 100)}%`;
-      document.getElementById('cfgShowCornerDate').checked = String(config.showCornerDate ?? 'true') !== 'false';
-      document.getElementById('cfgShowVersion').checked = String(config.showVersion ?? 'false') === 'true';
-      document.getElementById('cfgShowCornerAuthor').checked = String(config.showCornerAuthor ?? 'true') !== 'false';
-
-      const notifyEnabled = String(config.notifyOnSubmit ?? 'false') === 'true';
-      const notifyEmail = String(config.submitNotifyEmail || config.adminCcEmail || '').trim();
-      const notifyChk = document.getElementById('cfgNotifyOnSubmit');
-      const notifyInput = document.getElementById('cfgSubmitNotifyEmail');
-      const quickBtn = document.getElementById('quickNotifyToggleBtn');
-      if (notifyChk) notifyChk.checked = notifyEnabled;
-      if (notifyInput && document.activeElement !== notifyInput) notifyInput.value = notifyEmail;
-      if (quickBtn) {
-        if (notifyEnabled) {
-          quickBtn.className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 transition';
-          quickBtn.textContent = notifyEmail ? `🔔 交稿通知：已開啟（${notifyEmail}）` : '🔔 交稿通知：已開啟（請填郵箱）';
-        } else {
-          quickBtn.className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 transition';
-          quickBtn.textContent = '🔕 交稿電郵通知：已關閉';
-        }
-      }
-
-      const reminderActive = String(config.autoReminderActive ?? 'false') === 'true';
-      const d1Val = config.reminderDays1 !== undefined ? String(config.reminderDays1) : '10';
-      const d2Val = config.reminderDays2 !== undefined ? String(config.reminderDays2) : '3';
-      const d1Input = document.getElementById('cfgReminderDays1');
-      const d2Input = document.getElementById('cfgReminderDays2');
-      if (d1Input && document.activeElement !== d1Input) d1Input.value = d1Val;
-      if (d2Input && document.activeElement !== d2Input) d2Input.value = d2Val;
-
-      const sub1Input = document.getElementById('cfgReminderSubject1');
-      const body1Input = document.getElementById('cfgReminderBody1');
-      const sub2Input = document.getElementById('cfgReminderSubject2');
-      const body2Input = document.getElementById('cfgReminderBody2');
-      if (sub1Input && document.activeElement !== sub1Input) sub1Input.value = config.reminderSubject1 || DEFAULT_REMINDER_SUBJECT_1;
-      if (body1Input && document.activeElement !== body1Input) body1Input.value = config.reminderBody1 || DEFAULT_REMINDER_BODY_1;
-      if (sub2Input && document.activeElement !== sub2Input) sub2Input.value = config.reminderSubject2 || DEFAULT_REMINDER_SUBJECT_2;
-      if (body2Input && document.activeElement !== body2Input) body2Input.value = config.reminderBody2 || DEFAULT_REMINDER_BODY_2;
-
-      const daysLabel = getReminderDaysLabel();
-      const senderFromEmail = String(config.senderFromEmail || '').trim();
-      const overrideEmail = String(config.reminderOverrideEmail || '').trim();
-      const adminCcEmail = String(config.adminCcEmail || '').trim();
-      const reportActive = String(config.recent10ReportActive ?? 'false') === 'true';
-      const reportEmail = String(config.recent10ReportEmail || adminCcEmail || '').trim();
-      const senderFromInput = document.getElementById('cfgSenderFromEmail');
-      const overrideInput = document.getElementById('cfgReminderOverrideEmail');
-      const ccInput = document.getElementById('cfgAdminCcEmail');
-      const reportEmailInput = document.getElementById('cfgRecent10ReportEmail');
-      const reportToggleBtn = document.getElementById('recent10ReportToggleBtn');
-      if (senderFromInput && document.activeElement !== senderFromInput) senderFromInput.value = senderFromEmail;
-      if (overrideInput && document.activeElement !== overrideInput) overrideInput.value = overrideEmail;
-      if (ccInput && document.activeElement !== ccInput) ccInput.value = adminCcEmail;
-      if (reportEmailInput && document.activeElement !== reportEmailInput) reportEmailInput.value = reportEmail;
-      if (reportToggleBtn) {
-        if (reportActive) {
-          reportToggleBtn.className = 'px-3.5 py-1.5 rounded-lg font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs transition whitespace-nowrap';
-          reportToggleBtn.textContent = '✅ 每日 09:00 及 14:00 彙報：已開啟（點擊關閉）';
-        } else {
-          reportToggleBtn.className = 'px-3.5 py-1.5 rounded-lg font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition whitespace-nowrap';
-          reportToggleBtn.textContent = '⏰ 開啟每日 09:00 及 14:00 自動彙報';
-        }
-      }
-
-      const reminderBtn = document.getElementById('autoReminderToggleBtn');
-      const statusPill = document.getElementById('reminderStatusPill');
-      const panelToggleBtn = document.getElementById('panelReminderToggleBtn');
-
-      if (reminderBtn) {
-        if (reminderActive) {
-          reminderBtn.className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs transition';
-          reminderBtn.textContent = overrideEmail
-            ? `📧 ${daysLabel}追稿：已開啟（指定：${overrideEmail}）`
-            : `📧 ${daysLabel}電郵追稿：已開啟（每日09:00）`;
-        } else {
-          reminderBtn.className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white hover:bg-emerald-50 text-emerald-900 border-2 border-emerald-600 transition';
-          reminderBtn.textContent = `📧 ${daysLabel}電郵追稿：已關閉`;
-        }
-      }
-      if (statusPill) {
-        statusPill.textContent = reminderActive ? '已開啟（每日 09:00 自動執行）' : '已關閉';
-        statusPill.className = reminderActive
-          ? 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800'
-          : 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600';
-      }
-      if (panelToggleBtn) {
-        if (reminderActive) {
-          panelToggleBtn.className = 'px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 transition';
-          panelToggleBtn.textContent = '🔕 關閉每日自動追稿';
-        } else {
-          panelToggleBtn.className = 'px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm transition';
-          panelToggleBtn.textContent = '✅ 儲存設定並開啟每日 09:00 自動追稿';
-        }
+      if ((!rec.scriptureText || !/^\s*\d+\s+/.test(rec.scriptureText)) && rec.scriptureRef) {
+        autoFetchAdminRangeScripture(false);
       }
     }
 
@@ -2610,6 +2327,406 @@
       syncConfigInputs();
       onAdminFieldInput();
       showToast('↩️ 已還原為雲端儲存的「教會公用預設設定」。', 'info');
+    }
+
+    function getReminderDaysLabel() {
+      const d1 = parseInt(config.reminderDays1, 10) || 0;
+      const d2 = parseInt(config.reminderDays2, 10) || 0;
+      const parts = [];
+      if (d1 > 0) parts.push(`${d1}天前`);
+      if (d2 > 0) parts.push(`${d2}天前`);
+      return parts.length > 0 ? parts.join('及') : '自訂天數';
+    }
+
+    function onReminderDaysInput() {
+      const d1El = document.getElementById('cfgReminderDays1');
+      const d2El = document.getElementById('cfgReminderDays2');
+      if (d1El) config.reminderDays1 = String(Math.max(0, parseInt(d1El.value, 10) || 0));
+      if (d2El) config.reminderDays2 = String(Math.max(0, parseInt(d2El.value, 10) || 0));
+      syncConfigInputs();
+    }
+
+    function resetReminderEmailTemplates() {
+      config.reminderSubject1 = DEFAULT_REMINDER_SUBJECT_1;
+      config.reminderBody1 = DEFAULT_REMINDER_BODY_1;
+      config.reminderSubject2 = DEFAULT_REMINDER_SUBJECT_2;
+      config.reminderBody2 = DEFAULT_REMINDER_BODY_2;
+      syncConfigInputs();
+      showToast('↩️ 已還原為預設追稿電郵主旨與內文。', 'info');
+    }
+
+    function applyBossSamplePreset() {
+      Object.assign(config, BOSS_SAMPLE_STYLE);
+      syncConfigInputs();
+      onAdminFieldInput();
+      showToast('🎨 已套用附圖圓體靠左預設排版（請記得按「設為教會公用預設」儲存至雲端）。', 'success');
+    }
+
+    function toggleConfigPanel() {
+      document.getElementById('configPanel')?.classList.toggle('hidden');
+    }
+
+    function openImportModal() {
+      document.getElementById('bulkPasteInput').value = '';
+      document.getElementById('importModal')?.classList.remove('hidden');
+    }
+
+    function closeImportModal() {
+      document.getElementById('importModal')?.classList.add('hidden');
+    }
+
+    function syncConfigInputs() {
+      const setVal = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && document.activeElement !== el) el.value = val;
+      };
+      const setTxt = (id, txt) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = txt;
+      };
+      const setChk = (id, boolVal) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = boolVal;
+      };
+
+      setVal('cfgTextAlign', config.textAlign || 'left');
+      setVal('cfgScriptureFont', config.scriptureFont || 'Zen Maru Gothic');
+      setVal('cfgReflectionFont', config.reflectionFont || 'Zen Maru Gothic');
+      setVal('cfgRefWeight', String(config.refFontWeight || '700'));
+      setVal('cfgBodyWeight', String(config.bodyFontWeight || '700'));
+      setVal('cfgTitleWeight', String(config.titleFontWeight || '900'));
+      setVal('cfgReflWeight', String(config.reflFontWeight || '700'));
+      setVal('cfgAccentColor', config.accentColor || '#C57068');
+      setVal('cfgBodyColor', config.bodyColor || '#C57068');
+
+      const refSize = config.refFontSize || '30';
+      const bodySize = config.bodyFontSize || '42';
+      const titleSize = config.titleFontSize || '54';
+      const reflSize = config.reflFontSize || '38';
+      const topRatio = Number(config.topRatio || 0.185);
+      const bottomRatio = Number(config.bottomRatio || 0.64);
+
+      setVal('cfgRefSize', refSize);
+      setTxt('cfgRefSizeVal', `${refSize}px`);
+      setVal('cfgBodySize', bodySize);
+      setTxt('cfgBodySizeVal', `${bodySize}px`);
+      setVal('cfgTitleSize', titleSize);
+      setTxt('cfgTitleSizeVal', `${titleSize}px`);
+      setVal('cfgReflSize', reflSize);
+      setTxt('cfgReflSizeVal', `${reflSize}px`);
+      setVal('cfgTopRatio', String(topRatio));
+      setTxt('cfgTopRatioVal', `${Math.round(topRatio * 100)}%`);
+      setVal('cfgBottomRatio', String(bottomRatio));
+      setTxt('cfgBottomRatioVal', `${Math.round(bottomRatio * 100)}%`);
+
+      setChk('cfgShowCornerDate', String(config.showCornerDate ?? 'true') !== 'false');
+      setChk('cfgShowVersion', String(config.showVersion ?? 'false') === 'true');
+      setChk('cfgShowCornerAuthor', String(config.showCornerAuthor ?? 'true') !== 'false');
+
+      const notifyOn = String(config.notifyOnSubmit ?? 'false') === 'true';
+      const notifyEmail = String(config.submitNotifyEmail || '').trim();
+      setChk('cfgNotifyOnSubmit', notifyOn);
+      setVal('cfgSubmitNotifyEmail', notifyEmail);
+      const quickNotifyBtn = document.getElementById('quickNotifyToggleBtn');
+      if (quickNotifyBtn) {
+        if (notifyOn) {
+          quickNotifyBtn.className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 transition';
+          quickNotifyBtn.textContent = notifyEmail ? `🔔 交稿通知：已開啟（${notifyEmail}）` : '🔔 交稿通知：已開啟（請填郵箱）';
+        } else {
+          quickNotifyBtn.className = 'px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition';
+          quickNotifyBtn.textContent = '🔕 交稿電郵通知：已關閉';
+        }
+      }
+
+      setVal('cfgReminderDays1', config.reminderDays1 !== undefined ? config.reminderDays1 : '10');
+      setVal('cfgReminderDays2', config.reminderDays2 !== undefined ? config.reminderDays2 : '3');
+      setVal('cfgSenderFromEmail', config.senderFromEmail || '');
+      setVal('cfgReminderOverrideEmail', config.reminderOverrideEmail || '');
+      setVal('cfgAdminCcEmail', config.adminCcEmail || '');
+      setVal('cfgReminderSubject1', config.reminderSubject1 || DEFAULT_REMINDER_SUBJECT_1);
+      setVal('cfgReminderBody1', config.reminderBody1 || DEFAULT_REMINDER_BODY_1);
+      setVal('cfgReminderSubject2', config.reminderSubject2 || DEFAULT_REMINDER_SUBJECT_2);
+      setVal('cfgReminderBody2', config.reminderBody2 || DEFAULT_REMINDER_BODY_2);
+      setVal('cfgRecent10ReportEmail', config.recent10ReportEmail || '');
+
+      const reminderOn = String(config.autoReminderActive ?? 'false') === 'true';
+      const daysLabel = getReminderDaysLabel();
+      const autoRemBtn = document.getElementById('autoReminderToggleBtn');
+      const remPill = document.getElementById('reminderStatusPill');
+      const panelRemBtn = document.getElementById('panelReminderToggleBtn');
+      if (autoRemBtn) {
+        autoRemBtn.textContent = reminderOn
+          ? `📧 ${daysLabel}電郵追稿：已開啟（每日09:00）`
+          : `📧 ${daysLabel}電郵追稿：已關閉`;
+      }
+      if (remPill) {
+        remPill.textContent = reminderOn ? '已開啟（每日 09:00 自動執行）' : '已關閉';
+        remPill.className = reminderOn
+          ? 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800'
+          : 'text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600';
+      }
+      if (panelRemBtn) {
+        panelRemBtn.textContent = reminderOn
+          ? '🔕 停用每日 09:00 自動追稿'
+          : '✅ 儲存設定並開啟每日 09:00 自動追稿';
+      }
+
+      const reportOn = String(config.recent10ReportActive ?? 'false') === 'true';
+      const reportBtn = document.getElementById('recent10ReportToggleBtn');
+      if (reportBtn) {
+        reportBtn.textContent = reportOn
+          ? '✅ 每日 09:00 及 14:00 彙報：已開啟（點擊關閉）'
+          : '⏰ 開啟每日 09:00 及 14:00 自動彙報';
+      }
+    }
+
+    function autoFetchStaffScripture(showNotify = true) {
+      const rec = records.find(r => r.id === selectedStaffRecordId);
+      if (!rec || !rec.scriptureRef) return;
+      if (!IS_GAS_ENV) {
+        if (showNotify) showToast('預覽模擬：部署至 Google Apps Script 後會自動抓取和合本經文。', 'info');
+        return;
+      }
+      const btn = document.getElementById('staffFetchVerseBtn');
+      const origText = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = '載入中...'; }
+
+      google.script.run
+        .withSuccessHandler((verseText) => {
+          if (btn) { btn.disabled = false; btn.textContent = origText; }
+          rec.scriptureText = verseText;
+          document.getElementById('staffCardText').textContent = verseText;
+          const excerptEl = document.getElementById('staffCardExcerptInput');
+          if (excerptEl && !excerptEl.value.trim()) {
+            excerptEl.value = truncateScripture50(stripVerseNumbers(verseText));
+          }
+          onStaffReflectionInput();
+          if (showNotify) showToast(`已自動貼上「${formatScriptureRefShort(rec.scriptureRef)}」讀經範圍經文！`, 'success');
+        })
+        .withFailureHandler((err) => {
+          if (btn) { btn.disabled = false; btn.textContent = origText; }
+          if (!rec.scriptureText) {
+            document.getElementById('staffCardText').textContent = '（未能自動載入經文，請稍後重試或聯絡行政同工）';
+          }
+          if (showNotify) showToast(err.message, 'error');
+        })
+        .fetchBibleVerseServer(rec.scriptureRef);
+    }
+
+    function onAdminFieldInput() {
+      const rec = records.find(r => r.id === selectedAdminRecordId);
+      if (!rec) return;
+      const dateVal = document.getElementById('editDate').value;
+      const parsed = splitNameAndTitle(
+        document.getElementById('editStaffName').value,
+        document.getElementById('editStaffTitle').value
+      );
+      const refVal = document.getElementById('editScriptureRef').value;
+      const cardRefVal = document.getElementById('editCardScriptureRef').value.trim();
+      const textVal = truncateScripture50(document.getElementById('editScriptureText').value);
+      const themeBodyVal = stripReflectionPrefix(document.getElementById('editThemeTitle').value);
+      const reflVal = document.getElementById('editReflection').value.slice(0, MAX_REFLECTION_CHARS);
+
+      const sCounter = document.getElementById('adminScriptureCounter');
+      const tCounter = document.getElementById('adminThemeCounter');
+      const rCounter = document.getElementById('adminReflectionCounter');
+      if (sCounter) sCounter.textContent = `${textVal.length} / ${MAX_SCRIPTURE_CHARS} 字`;
+      if (tCounter) tCounter.textContent = `${themeBodyVal.length} / ${MAX_TITLE_CHARS} 字`;
+      if (rCounter) rCounter.textContent = `${reflVal.length} / ${MAX_REFLECTION_CHARS} 字`;
+
+      renderCardToCanvas(document.getElementById('adminCanvas'), {
+        ...rec,
+        date: dateVal,
+        staffName: parsed.name,
+        staffTitle: parsed.title,
+        scriptureRef: refVal,
+        cardScriptureRef: cardRefVal,
+        scriptureText: textVal,
+        themeTitle: formatReflectionHeading(themeBodyVal),
+        reflection: reflVal
+      }, false);
+    }
+
+    function saveAdminRecordToServer() {
+      const rec = records.find(r => r.id === selectedAdminRecordId);
+      if (!rec) return;
+      const parsed = splitNameAndTitle(
+        document.getElementById('editStaffName').value,
+        document.getElementById('editStaffTitle').value
+      );
+      const payload = {
+        id: rec.id,
+        date: document.getElementById('editDate').value,
+        staffName: parsed.name,
+        staffTitle: parsed.title,
+        status: document.getElementById('editStatus').value,
+        scriptureRef: document.getElementById('editScriptureRef').value.trim(),
+        cardScriptureRef: document.getElementById('editCardScriptureRef').value.trim(),
+        scriptureText: truncateScripture50(document.getElementById('editScriptureText').value),
+        themeTitle: formatReflectionHeading(document.getElementById('editThemeTitle').value),
+        reflection: document.getElementById('editReflection').value.trim().slice(0, MAX_REFLECTION_CHARS)
+      };
+
+      if (!IS_GAS_ENV) {
+        Object.assign(rec, payload, { cardScriptureText: payload.scriptureText });
+        renderProgressDashboard();
+        renderAdminList();
+        showToast('預覽模擬：已儲存校對結果！', 'success');
+        return;
+      }
+
+      setLoading(true, '正在儲存校對結果至 Google Sheet...');
+      google.script.run
+        .withSuccessHandler((res) => {
+          records = res.records || [];
+          renderProgressDashboard();
+          renderAdminList();
+          setLoading(false);
+          showToast('✅ 已儲存校對結果至 Google Sheet！', 'success');
+        })
+        .withFailureHandler((err) => {
+          setLoading(false);
+          showToast('儲存失敗：' + err.message, 'error');
+        })
+        .saveAdminRecordServer(adminPinSession, payload);
+    }
+
+    async function generateAndSaveToDrive() {
+      const rec = records.find(r => r.id === selectedAdminRecordId);
+      if (!rec) return;
+      const parsed = splitNameAndTitle(
+        document.getElementById('editStaffName').value,
+        document.getElementById('editStaffTitle').value
+      );
+      const cardData = {
+        id: rec.id,
+        date: document.getElementById('editDate').value,
+        staffName: parsed.name,
+        staffTitle: parsed.title,
+        scriptureRef: document.getElementById('editScriptureRef').value.trim(),
+        cardScriptureRef: document.getElementById('editCardScriptureRef').value.trim(),
+        scriptureText: truncateScripture50(document.getElementById('editScriptureText').value),
+        themeTitle: formatReflectionHeading(document.getElementById('editThemeTitle').value),
+        reflection: document.getElementById('editReflection').value.trim().slice(0, MAX_REFLECTION_CHARS)
+      };
+
+      await ensureQuarterBgLoaded(getQuarterFromDate(cardData.date));
+      const offCanvas = document.createElement('canvas');
+      renderCardToCanvas(offCanvas, cardData, false);
+      const dataUrl = offCanvas.toDataURL('image/jpeg', 0.92);
+
+      if (!IS_GAS_ENV) {
+        rec.status = '已出圖';
+        document.getElementById('editStatus').value = '已出圖';
+        renderProgressDashboard();
+        renderAdminList();
+        showToast('預覽模擬：已生成 JPG（部署後將自動存入公用 Google Drive）！', 'success');
+        return;
+      }
+
+      setLoading(true, '正在生成高清 JPG 並存進公用 Google Drive...');
+      google.script.run
+        .withSuccessHandler((res) => {
+          Object.assign(rec, cardData, { status: '已出圖', imageUrl: res.fileUrl, cardScriptureText: cardData.scriptureText });
+          document.getElementById('editStatus').value = '已出圖';
+          const linkEl = document.getElementById('adminDriveFileLink');
+          if (linkEl && res.fileUrl) {
+            linkEl.href = res.fileUrl;
+            linkEl.classList.remove('hidden');
+          }
+          renderProgressDashboard();
+          renderAdminList();
+          setLoading(false);
+          showToast(`☁️ 已成功生成「${res.fileName}」並存進「${res.folderName}」！`, 'success');
+        })
+        .withFailureHandler((err) => {
+          setLoading(false);
+          showToast('生成出圖失敗：' + err.message, 'error');
+        })
+        .saveGeneratedImageToDrive(adminPinSession, { ...cardData, dataUrl });
+    }
+
+    async function batchSaveAllToDrive() {
+      const list = getFilteredAdminRecords();
+      if (list.length === 0) return showToast('目前篩選條件下沒有可出圖的經文。', 'error');
+      if (!IS_GAS_ENV) {
+        showToast(`預覽模擬：將批量生成 ${list.length} 張金句咭並存入公用 Drive。`, 'info');
+        return;
+      }
+
+      const btn = document.getElementById('batchSaveDriveBtn');
+      const origText = btn ? btn.textContent : '';
+      if (btn) btn.disabled = true;
+
+      try {
+        const offCanvas = document.createElement('canvas');
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          setLoading(true, `正在批量生成並上傳 (${i + 1} / ${list.length})：${item.date}...`);
+          await ensureQuarterBgLoaded(getQuarterFromDate(item.date));
+          const cardData = {
+            id: item.id,
+            date: item.date,
+            staffName: item.staffName,
+            staffTitle: item.staffTitle,
+            scriptureRef: item.scriptureRef,
+            cardScriptureRef: item.cardScriptureRef || '',
+            scriptureText: truncateScripture50(item.cardScriptureText || stripVerseNumbers(item.scriptureText)),
+            themeTitle: formatReflectionHeading(item.themeTitle),
+            reflection: String(item.reflection || '').slice(0, MAX_REFLECTION_CHARS)
+          };
+          renderCardToCanvas(offCanvas, cardData, false);
+          const dataUrl = offCanvas.toDataURL('image/jpeg', 0.92);
+
+          await new Promise((resolve, reject) => {
+            google.script.run
+              .withSuccessHandler((res) => {
+                item.status = '已出圖';
+                item.imageUrl = res.fileUrl;
+                resolve();
+              })
+              .withFailureHandler(reject)
+              .saveGeneratedImageToDrive(adminPinSession, { ...cardData, dataUrl });
+          });
+        }
+        renderProgressDashboard();
+        renderAdminList();
+        showToast(`✅ 已成功批量生成並存檔 ${list.length} 張金句咭至公用 Drive！`, 'success');
+      } catch (err) {
+        showToast('批量出圖中斷：' + err.message, 'error');
+      } finally {
+        setLoading(false);
+        if (btn) { btn.disabled = false; btn.textContent = origText; }
+      }
+    }
+
+    function deleteCurrentRecord() {
+      const rec = records.find(r => r.id === selectedAdminRecordId);
+      if (!rec) return;
+      if (!IS_GAS_ENV) {
+        records = records.filter(r => r.id !== rec.id);
+        renderProgressDashboard();
+        renderAdminList();
+        showToast('預覽模擬：已刪除該筆經文。', 'info');
+        return;
+      }
+      setLoading(true, '正在刪除經文記錄...');
+      google.script.run
+        .withSuccessHandler((res) => {
+          records = res.records || [];
+          selectedAdminRecordId = records.length > 0 ? records[0].id : null;
+          renderProgressDashboard();
+          renderAdminList();
+          if (selectedAdminRecordId) selectAdminRecord(selectedAdminRecordId);
+          else document.getElementById('adminEditorBody').classList.add('hidden');
+          setLoading(false);
+          showToast('已刪除該筆經文記錄。', 'info');
+        })
+        .withFailureHandler((err) => {
+          setLoading(false);
+          showToast('刪除失敗：' + err.message, 'error');
+        })
+        .deleteRecordServer(adminPinSession, rec.id);
     }
 
     function submitBulkImport(strategy) {
