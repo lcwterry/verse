@@ -1730,6 +1730,9 @@
       if (appBooted) return;
       appBooted = true;
 
+      // 釋放舊版佔用 localStorage 的大圖快取（現已改存大容量 IndexedDB），確保輪值快取永不爆空間
+      cleanupLegacyLocalStorageBgs();
+
       // 與雲端抓資料並行預載預設卡片字體 CSS（完全不阻塞畫面開啟）
       ensureFontStylesheetLoaded('XuandongKaishu');
       ensureFontStylesheetLoaded('ChillKai');
@@ -1785,12 +1788,24 @@
       if (headerBtn) headerBtn.textContent = '✍️ 返回同工填寫端';
       const previewBtn = document.getElementById('previewModeToggleBtn');
       if (previewBtn) previewBtn.textContent = '✍️ 返回同工填寫端（預覽）';
+      if (records.length > 0 && !selectedAdminRecordId) {
+        selectedAdminRecordId = records[0].id;
+      }
       syncConfigInputs();
-      renderQuarterBgGrid();
+      if (!document.getElementById('quarterBgPanel')?.classList.contains('hidden')) {
+        renderQuarterBgGrid();
+      }
       renderProgressDashboard();
       renderAdminList();
-      loadAdminStaffEmails();
-      if (records.length > 0) selectAdminRecord(selectedAdminRecordId || records[0].id);
+      if (records.length > 0) {
+        selectAdminRecord(selectedAdminRecordId || records[0].id, true);
+      }
+      // 同工電郵清單延後於閒置時載入，不搶佔進場連線頻寬
+      if (!staffEmailsLoaded) {
+        setTimeout(() => {
+          if (activeMode === 'admin' && !staffEmailsLoaded) loadAdminStaffEmails();
+        }, 1800);
+      }
     }
 
     function loadAdminStaffEmails(forceReload = false) {
@@ -2080,41 +2095,92 @@
     }
 
     const QBG_STORAGE_PREFIX = 'kcbc_qbg_v1_';
+    const QBG_IDB_NAME = 'kcbc_verse_cache_db';
+    const QBG_IDB_STORE = 'quarter_bgs';
+    let qbgDbPromise = null;
     const quarterBgLoadPromises = {};
 
-    function readQuarterBgFromLocalCache(qKey, expectedFileId) {
-      if (!expectedFileId) return '';
+    function cleanupLegacyLocalStorageBgs() {
       try {
-        const raw = window.localStorage.getItem(QBG_STORAGE_PREFIX + qKey);
-        if (!raw) return '';
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.fileId === expectedFileId && typeof parsed.dataUrl === 'string' && parsed.dataUrl.startsWith('data:image/')) {
-          return parsed.dataUrl;
-        }
+        ['Q1', 'Q2', 'Q3', 'Q4'].forEach(k => {
+          window.localStorage.removeItem(QBG_STORAGE_PREFIX + k);
+        });
       } catch (e) {}
-      return '';
     }
 
-    function saveQuarterBgToLocalCache(qKey, fileId, dataUrl) {
-      if (!fileId || !dataUrl) return;
-      const key = QBG_STORAGE_PREFIX + qKey;
-      const payload = JSON.stringify({ fileId, dataUrl });
-      try {
-        window.localStorage.setItem(key, payload);
-      } catch (e) {
+    function openQbgIdb() {
+      if (qbgDbPromise) return qbgDbPromise;
+      if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+      qbgDbPromise = new Promise((resolve) => {
         try {
-          ['Q1', 'Q2', 'Q3', 'Q4'].forEach(k => {
-            if (k !== qKey) window.localStorage.removeItem(QBG_STORAGE_PREFIX + k);
-          });
-          window.localStorage.setItem(key, payload);
-        } catch (e2) {}
-      }
+          const req = indexedDB.open(QBG_IDB_NAME, 1);
+          req.onupgradeneeded = (ev) => {
+            const db = ev.target.result;
+            if (!db.objectStoreNames.contains(QBG_IDB_STORE)) {
+              db.createObjectStore(QBG_IDB_STORE);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (e) {
+          resolve(null);
+        }
+      });
+      return qbgDbPromise;
     }
 
-    function removeQuarterBgFromLocalCache(qKey) {
-      try {
-        window.localStorage.removeItem(QBG_STORAGE_PREFIX + qKey);
-      } catch (e) {}
+    async function readQuarterBgFromLocalCache(qKey, expectedFileId) {
+      if (!expectedFileId) return '';
+      const db = await openQbgIdb();
+      if (!db) return '';
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(QBG_IDB_STORE, 'readonly');
+          const req = tx.objectStore(QBG_IDB_STORE).get(qKey);
+          req.onsuccess = () => {
+            const parsed = req.result;
+            if (parsed && parsed.fileId === expectedFileId && typeof parsed.dataUrl === 'string' && parsed.dataUrl.startsWith('data:image/')) {
+              resolve(parsed.dataUrl);
+            } else {
+              resolve('');
+            }
+          };
+          req.onerror = () => resolve('');
+        } catch (e) {
+          resolve('');
+        }
+      });
+    }
+
+    async function saveQuarterBgToLocalCache(qKey, fileId, dataUrl) {
+      if (!fileId || !dataUrl) return;
+      const db = await openQbgIdb();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(QBG_IDB_STORE, 'readwrite');
+          tx.objectStore(QBG_IDB_STORE).put({ fileId, dataUrl, savedAt: Date.now() }, qKey);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch (e) {
+          resolve();
+        }
+      });
+    }
+
+    async function removeQuarterBgFromLocalCache(qKey) {
+      const db = await openQbgIdb();
+      if (!db) return;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(QBG_IDB_STORE, 'readwrite');
+          tx.objectStore(QBG_IDB_STORE).delete(qKey);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch (e) {
+          resolve();
+        }
+      });
     }
 
     function loadImageFromDataUrl(dataUrl) {
@@ -2142,7 +2208,7 @@
 
       const task = (async () => {
         if (!forceReload) {
-          const cachedDataUrl = readQuarterBgFromLocalCache(qKey, fileId);
+          const cachedDataUrl = await readQuarterBgFromLocalCache(qKey, fileId);
           if (cachedDataUrl) {
             const img = await loadImageFromDataUrl(cachedDataUrl);
             if (img) {
@@ -3518,6 +3584,10 @@
           : `📅 近14天進度表${timerBadge}`;
       }
 
+      // 面板收合狀態下只更新頂部按鈕計數，省去不必要的 DOM 重繪
+      const panelEl = document.getElementById('recent10DaysPanel');
+      if (panelEl && panelEl.classList.contains('hidden')) return;
+
       const rangeBadge = document.getElementById('recent10RangeBadge');
       if (rangeBadge) {
         rangeBadge.textContent = `${bounds.startStr} 至 ${bounds.endStr}`;
@@ -3652,7 +3722,7 @@
       if (titleEl) titleEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
-    async function selectAdminRecord(id) {
+    async function selectAdminRecord(id, skipListRender = false) {
       selectedAdminRecordId = id;
       const rec = records.find(r => r.id === id);
       if (!rec) return;
@@ -3680,7 +3750,7 @@
       if (rec.imageUrl) { linkEl.href = rec.imageUrl; linkEl.classList.remove('hidden'); }
       else { linkEl.classList.add('hidden'); }
 
-      renderAdminList();
+      if (!skipListRender) renderAdminList();
       // 先立即繪出預覽，待字體與底圖就緒後再無感重繪
       onAdminFieldInput(true);
 
