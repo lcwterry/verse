@@ -1652,6 +1652,79 @@
       ]);
     }
 
+    const INITIAL_CACHE_KEY = 'kcbc_initial_data_v1';
+
+    function formatClockHHMM(d = new Date()) {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function setSyncStatusBadge(state) {
+      const el = document.getElementById('syncStatusText');
+      if (!el) return;
+      if (state === 'syncing') {
+        el.className = 'text-amber-300 font-medium';
+        el.textContent = '🔄 正在背景同步最新雲端資料...';
+      } else if (state === 'synced') {
+        el.className = 'text-emerald-300 font-medium';
+        el.textContent = `✅ 已同步雲端資料（${formatClockHHMM()}）`;
+      } else if (state === 'cached_error') {
+        el.className = 'text-amber-300 font-medium';
+        el.textContent = '⚠️ 暫顯示上次快取（點「重新整理」可重試同步）';
+      }
+    }
+
+    function readInitialDataCache() {
+      try {
+        const raw = window.localStorage.getItem(INITIAL_CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.records) && parsed.records.length > 0 && parsed.config && typeof parsed.config === 'object') {
+          return parsed;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function saveInitialDataCache(recList, cfgObj) {
+      if (!Array.isArray(recList) || recList.length === 0) return;
+      try {
+        const payload = JSON.stringify({
+          savedAt: Date.now(),
+          records: recList,
+          config: cfgObj || {}
+        });
+        window.localStorage.setItem(INITIAL_CACHE_KEY, payload);
+      } catch (e) {}
+    }
+
+    function isUserActivelyEditingForm(prevRec) {
+      const activeEl = document.activeElement;
+      if (activeMode === 'admin') {
+        const editorBody = document.getElementById('adminEditorBody');
+        const configPanel = document.getElementById('configPanel');
+        if (activeEl && ((editorBody && editorBody.contains(activeEl)) || (configPanel && configPanel.contains(activeEl)))) {
+          return true;
+        }
+        if (!prevRec || !editorBody || editorBody.classList.contains('hidden')) return false;
+        const curRefl = String(document.getElementById('editReflection')?.value || '');
+        const prevRefl = String(prevRec.reflection || '').slice(0, MAX_REFLECTION_CHARS);
+        const curExcerpt = String(document.getElementById('editScriptureText')?.value || '');
+        const prevExcerpt = truncateScripture50(prevRec.cardScriptureText || stripVerseNumbers(prevRec.scriptureText));
+        return curRefl !== prevRefl || curExcerpt !== prevExcerpt;
+      }
+
+      const formGrid = document.getElementById('staffFormGrid');
+      if (!formGrid || formGrid.classList.contains('hidden')) return false;
+      if (activeEl && formGrid.contains(activeEl)) return true;
+      if (!prevRec || prevRec.status !== '未交') return false;
+      const curRefl = String(document.getElementById('staffReflectionInput')?.value || '');
+      const prevRefl = String(prevRec.reflection || '').slice(0, MAX_REFLECTION_CHARS);
+      const curTheme = String(document.getElementById('staffThemeTitleInput')?.value || '');
+      const prevTheme = stripReflectionPrefix(prevRec.themeTitle || '');
+      return curRefl !== prevRefl || curTheme !== prevTheme;
+    }
+
     let appBooted = false;
     async function bootApp() {
       if (appBooted) return;
@@ -1669,7 +1742,24 @@
         if (headerBtn) headerBtn.classList.remove('hidden');
       }
 
-      await reloadFromServer(true);
+      // 若瀏覽器已有上次輪值快取，立刻 0 秒呈現畫面，同時在背景靜默抓取雲端最新資料
+      const cached = IS_GAS_ENV ? readInitialDataCache() : null;
+      if (cached) {
+        records = cached.records;
+        config = cached.config || {};
+        savedServerConfigSnapshot = { ...config };
+        document.getElementById('mainAppContainer').classList.remove('hidden');
+        if (activeMode === 'admin') {
+          enterAdminModeUI();
+        } else {
+          enterStaffModeUI();
+        }
+        setSyncStatusBadge('syncing');
+        reloadFromServer(false, true);
+        return;
+      }
+
+      await reloadFromServer(true, false);
       document.getElementById('mainAppContainer').classList.remove('hidden');
       if (activeMode === 'admin') {
         enterAdminModeUI();
@@ -1864,7 +1954,7 @@
       enterAdminModeUI();
     }
 
-    function reloadFromServer(isInitialBoot = false) {
+    function reloadFromServer(isInitialBoot = false, silentBackground = false) {
       return new Promise((resolve) => {
         if (!IS_GAS_ENV) {
           document.getElementById('syncStatusText').textContent = '預覽模擬模式（部署至 Google Apps Script 後自動連線雲端）';
@@ -1885,30 +1975,71 @@
           }
           return resolve();
         }
-        setLoading(true, '正在從 Google Sheet 同步最新資料...');
+        if (silentBackground) {
+          setSyncStatusBadge('syncing');
+        } else {
+          setLoading(true, '正在從 Google Sheet 同步最新資料...');
+        }
         google.script.run
           .withSuccessHandler((res) => {
+            const prevRec = records.find(r => r.id === (activeMode === 'admin' ? selectedAdminRecordId : selectedStaffRecordId)) || null;
+            const prevRecSnap = prevRec ? JSON.stringify(prevRec) : '';
+            const wasEditing = silentBackground ? isUserActivelyEditingForm(prevRec) : false;
+
             records = res.records || [];
             config = res.config || {};
             savedServerConfigSnapshot = { ...config };
-            // 立即關閉載入遮罩，底圖與字體於背景無感補繪
-            setLoading(false);
+            saveInitialDataCache(records, config);
+            setSyncStatusBadge('synced');
+
+            if (!silentBackground) {
+              setLoading(false);
+            }
+
             if (!isInitialBoot) {
-              syncConfigInputs();
-              renderQuarterBgGrid();
-              renderProgressDashboard();
               if (activeMode === 'admin') {
+                syncConfigInputs();
+                renderQuarterBgGrid();
+                renderProgressDashboard();
                 renderAdminList();
-                if (records.length > 0) selectAdminRecord(selectedAdminRecordId || records[0].id);
+                if (records.length > 0) {
+                  const targetId = selectedAdminRecordId || records[0].id;
+                  const nextRec = records.find(r => r.id === targetId);
+                  const nextSnap = nextRec ? JSON.stringify(nextRec) : '';
+                  if (!silentBackground || (!wasEditing && nextSnap !== prevRecSnap)) {
+                    selectAdminRecord(targetId);
+                  }
+                }
               } else {
-                refreshStaffSwitcher();
+                const nextRec = records.find(r => r.id === selectedStaffRecordId) || null;
+                const nextSnap = nextRec ? JSON.stringify(nextRec) : '';
+                if (!silentBackground) {
+                  refreshStaffSwitcher();
+                } else {
+                  renderProgressDashboard();
+                  if (!document.getElementById('staffAllRosterPanel')?.classList.contains('hidden')) {
+                    renderStaffAllRosterTable();
+                  }
+                  if (!wasEditing) {
+                    if (!selectedStaffRecordId || nextSnap !== prevRecSnap) {
+                      refreshStaffSwitcher();
+                    }
+                  } else if (prevRec && prevRec.status === '未交' && nextRec && nextRec.status !== '未交') {
+                    applyStaffLockState(nextRec);
+                    showToast('🔒 此日期稿件剛剛已於雲端提交並鎖定。', 'info');
+                  }
+                }
               }
             }
             resolve();
           })
           .withFailureHandler((err) => {
-            setLoading(false);
-            showToast('載入失敗：' + err.message, 'error');
+            if (silentBackground) {
+              setSyncStatusBadge('cached_error');
+            } else {
+              setLoading(false);
+              showToast('載入失敗：' + err.message, 'error');
+            }
             resolve();
           })
           .getInitialData(activeMode);
@@ -2911,6 +3042,7 @@
       google.script.run
         .withSuccessHandler((res) => {
           records = res.records || [];
+          saveInitialDataCache(records, config);
           renderProgressDashboard();
           applyStaffFilterAndRender();
           setLoading(false);
@@ -3248,6 +3380,7 @@
       google.script.run
         .withSuccessHandler((res) => {
           records = (res && res.records) ? res.records : records;
+          saveInitialDataCache(records, config);
           selectedBatchRecordIds.clear();
           renderProgressDashboard();
           renderAdminList();
@@ -3486,6 +3619,7 @@
       google.script.run
         .withSuccessHandler((res) => {
           rec.fbUploaded = (res && res.fbUploaded !== undefined) ? res.fbUploaded : cleanVal;
+          saveInitialDataCache(records, config);
           if (selectedAdminRecordId === id) {
             const editFb = document.getElementById('editFbUploaded');
             if (editFb) editFb.checked = isFbUploaded(rec.fbUploaded);
@@ -3808,6 +3942,7 @@
         .withSuccessHandler((saved) => {
           config = saved;
           savedServerConfigSnapshot = { ...saved };
+          saveInitialDataCache(records, config);
           setLoading(false);
           showToast(isPreset ? '📌 已將此設定設為教會公用預設（全體同工與出圖已同步）！' : '設定已儲存並同步！', 'success');
         })
@@ -4109,6 +4244,7 @@
       google.script.run
         .withSuccessHandler((res) => {
           records = res.records || [];
+          saveInitialDataCache(records, config);
           renderProgressDashboard();
           renderAdminList();
           setLoading(false);
@@ -4351,6 +4487,7 @@
         google.script.run
           .withSuccessHandler((res) => {
             Object.assign(rec, cardData, { status: '已出圖', imageUrl: res.fileUrl, cardScriptureText: cardData.scriptureText });
+            saveInitialDataCache(records, config);
             document.getElementById('editStatus').value = '已出圖';
             const linkEl = document.getElementById('adminDriveFileLink');
             if (linkEl && res.fileUrl) {
@@ -4454,6 +4591,7 @@
       google.script.run
         .withSuccessHandler((res) => {
           records = res.records || [];
+          saveInitialDataCache(records, config);
           selectedAdminRecordId = records.length > 0 ? records[0].id : null;
           renderProgressDashboard();
           renderAdminList();
