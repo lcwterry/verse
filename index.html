@@ -2,51 +2,635 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>正在前往「樂享聖言金句咭」...</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>樂享聖言金句咭</title>
+  <script>
+    // 每次在 Apps Script 更新產生新網址後，只需把下面這行的網址換成最新網址即可（日常 clasp deploy 不會改變網址）
+    const TARGET_URL = "https://script.google.com/macros/s/AKfycbzjUb2VWYW2RUmLn6U66XRqrWTozAA_D1lQg_YzsXy3JnFrv73EKg7AGjLnr2VAw0uwtw/exec";
+    const IS_VALID_TARGET = /^https?:\/\//i.test(TARGET_URL);
+    const URL_PARAMS = new URLSearchParams(window.location.search);
+    const RAW_MODE = String(URL_PARAMS.get("mode") || "").trim().toLowerCase();
+    const IS_PORTAL_AUTH_MODE = (RAW_MODE === "admin" || RAW_MODE === "editor") && !URL_PARAMS.get("card") && !URL_PARAMS.get("api");
+
+    // 同工填寫頁（預設）與成品圖公開頁維持零延遲秒跳轉，不受影響
+    if (IS_VALID_TARGET && !IS_PORTAL_AUTH_MODE) {
+      window.location.replace(TARGET_URL.split("?")[0] + window.location.search);
+    }
+  </script>
   <style>
+    * { box-sizing: border-box; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Microsoft JhengHei", sans-serif;
-      background-color: #f1f5f9;
-      color: #1e293b;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+      background: linear-gradient(160deg, #f1f5f9 0%, #e2e8f0 100%);
+      color: #0f172a;
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin: 0;
+      padding: 20px 16px;
       display: flex;
       align-items: center;
       justify-content: center;
-      height: 100vh;
-      margin: 0;
+    }
+    .card {
+      background: #ffffff;
+      width: 100%;
+      max-width: 390px;
+      border-radius: 20px;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+      padding: 28px 24px;
+    }
+    .hidden { display: none !important; }
+    .center { text-align: center; }
+    .brand {
+      font-size: 12px;
+      font-weight: 700;
+      color: #166534;
+      letter-spacing: 0.04em;
+      margin-bottom: 6px;
+    }
+    .icon {
+      font-size: 34px;
+      line-height: 1.2;
+      margin-bottom: 6px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .subtitle {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: #64748b;
+      line-height: 1.55;
+    }
+    .spinner {
+      width: 34px;
+      height: 34px;
+      border: 3.5px solid #e2e8f0;
+      border-top-color: #166534;
+      border-radius: 50%;
+      margin: 0 auto 14px;
+      animation: spin 0.8s linear infinite;
+    }
+    .spinner.editor { border-top-color: #4338ca; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .field {
+      margin-bottom: 12px;
+      text-align: left;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: #475569;
+      margin-bottom: 5px;
+    }
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    input[type="text"],
+    input[type="password"] {
+      width: 100%;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-size: 16px; /* 16px 避免 iOS Safari / Chrome 聚焦時自動放大畫面 */
+      color: #0f172a;
+      background: #ffffff;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    input[type="text"][readonly] {
+      background: #f8fafc;
+      color: #475569;
+      font-size: 14px;
+      padding: 8px 12px;
+      border-color: #e2e8f0;
+    }
+    input[type="password"] {
+      padding-right: 44px;
+      letter-spacing: 0.08em;
+    }
+    input:focus {
+      border-color: #15803d;
+      box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.14);
+    }
+    body.mode-editor input:focus {
+      border-color: #4338ca;
+      box-shadow: 0 0 0 3px rgba(67, 56, 202, 0.14);
+    }
+    .eye-btn {
+      position: absolute;
+      right: 8px;
+      background: transparent;
+      border: none;
+      padding: 6px 8px;
+      font-size: 16px;
+      cursor: pointer;
+      color: #64748b;
+      line-height: 1;
+    }
+    .remember-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      margin: 14px 0 16px;
+      font-size: 13px;
+      color: #334155;
+      cursor: pointer;
+      user-select: none;
+    }
+    .remember-row input {
+      width: 17px;
+      height: 17px;
+      accent-color: #166534;
+      cursor: pointer;
+    }
+    body.mode-editor .remember-row input { accent-color: #4338ca; }
+    .btn-primary {
+      width: 100%;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-size: 15px;
+      font-weight: 700;
+      color: #ffffff;
+      background: #166534;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+    .btn-primary:hover { background: #14532d; }
+    .btn-primary:disabled { opacity: 0.65; cursor: not-allowed; }
+    body.mode-editor .btn-primary { background: #4338ca; }
+    body.mode-editor .btn-primary:hover { background: #3730a3; }
+    .msg {
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.5;
+      margin-bottom: 12px;
       text-align: center;
     }
-    .box {
-      background: #ffffff;
-      padding: 28px 36px;
-      border-radius: 16px;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+    .msg-error {
+      background: #fff1f2;
+      color: #be123c;
+      border: 1px solid #fecdd3;
     }
-    a { color: #15803d; font-weight: bold; text-decoration: none; }
+    .msg-info {
+      background: #ecfdf5;
+      color: #065f46;
+      border: 1px solid #a7f3d0;
+    }
+    .footer-links {
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      padding: 2px 4px;
+      font-size: 12.5px;
+      color: #64748b;
+      text-decoration: underline;
+      text-underline-offset: 4px;
+      cursor: pointer;
+    }
+    .link-btn:hover { color: #0f172a; }
+    .tip {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid #f1f5f9;
+      font-size: 11.5px;
+      color: #94a3b8;
+      line-height: 1.55;
+      text-align: center;
+    }
   </style>
-  <script>
-    // 每次在 Apps Script 更新產生新網址後，只需把下面這行的網址換成最新網址即可
-    const TARGET_URL = "https://script.google.com/macros/s/AKfycbzjUb2VWYW2RUmLn6U66XRqrWTozAA_D1lQg_YzsXy3JnFrv73EKg7AGjLnr2VAw0uwtw/exec";
-    const isValidTarget = /^https?:\/\//i.test(TARGET_URL);
-    if (isValidTarget) {
-      const destination = TARGET_URL.split('?')[0] + window.location.search;
-      window.location.replace(destination);
-    }
-  </script>
 </head>
 <body>
-  <div class="box">
-    <p id="statusTitle" style="font-size:18px;font-weight:bold;margin:0 0 8px;">📖 正在開啟「樂享聖言金句咭」...</p>
-    <p id="statusDesc" style="font-size:13px;color:#64748b;margin:0;">若畫面未自動跳轉，請 <a id="fallbackLink" href="#">點此直接進入</a></p>
+  <div class="card">
+    <!-- 1. 跳轉／自動驗證中畫面 -->
+    <div id="loadingBox" class="center">
+      <div class="brand">九龍城浸信會《樂享聖言》</div>
+      <div id="loadingSpinner" class="spinner"></div>
+      <h1 id="statusTitle">正在開啟系統...</h1>
+      <p id="statusDesc" class="subtitle">請稍候，正在驗證裝置登入狀態</p>
+      <div id="loadingActions" class="footer-links hidden">
+        <button type="button" id="manualLoginLink" class="link-btn">改用手動輸入密碼登入</button>
+        <a id="fallbackLink" href="#" class="link-btn">直接前往原系統頁面 →</a>
+      </div>
+    </div>
+
+    <!-- 2. 第一方頂層登入表單（支援手機 30/90 天免重登與密碼管理工具自動儲存） -->
+    <div id="loginBox" class="hidden">
+      <div class="center">
+        <div class="brand">九龍城浸信會《樂享聖言》</div>
+        <div id="loginIcon" class="icon">🛡️</div>
+        <h1 id="loginTitle">管理後台驗證</h1>
+        <p id="loginDesc" class="subtitle">請輸入管理後台密碼（PIN）以進入系統</p>
+      </div>
+
+      <div id="msgError" class="msg msg-error hidden"></div>
+      <div id="msgInfo" class="msg msg-info hidden"></div>
+
+      <form id="portalLoginForm" method="post" action="https://lcwterry.github.io/verse/" autocomplete="on">
+        <div class="field">
+          <label for="usernameInput">登入身分（供手機密碼管理工具辨識）</label>
+          <input
+            id="usernameInput"
+            type="text"
+            name="username"
+            autocomplete="username"
+            value="KCBC-Admin"
+            readonly
+          />
+        </div>
+
+        <div class="field">
+          <label for="passwordInput">登入密碼（PIN）</label>
+          <div class="input-wrap">
+            <input
+              id="passwordInput"
+              type="password"
+              name="password"
+              autocomplete="current-password"
+              placeholder="請輸入管理後台密碼"
+              required
+            />
+            <button type="button" id="togglePwdBtn" class="eye-btn" aria-label="顯示或隱藏密碼" title="顯示／隱藏密碼">👁️</button>
+          </div>
+        </div>
+
+        <label class="remember-row">
+          <input id="rememberChk" type="checkbox" checked />
+          <span id="rememberLabel">在此裝置記住登入狀態 30 天（免重複輸入）</span>
+        </label>
+
+        <button id="submitBtn" type="submit" class="btn-primary">驗證並登入</button>
+      </form>
+
+      <div class="footer-links">
+        <button id="forgotBtn" type="button" class="link-btn">忘記密碼？寄回 terryliu@baptist.org.hk</button>
+        <a id="directGasLink" href="#" class="link-btn">略過快速登入，前往原系統頁面 →</a>
+      </div>
+
+      <div class="tip">
+        提示：iPhone 建議於 Outlook「設定 → 開啟連結的方式」選用 Chrome 或 Safari，可穩定記住登入並搭配 Face ID 自動填寫密碼。
+      </div>
+    </div>
   </div>
+
   <script>
-    const linkEl = document.getElementById('fallbackLink');
-    if (isValidTarget) {
-      linkEl.href = TARGET_URL.split('?')[0] + window.location.search;
-    } else {
-      document.getElementById('statusTitle').textContent = '⚙️ 尚未設定目標網址';
-      document.getElementById('statusDesc').innerHTML = '請先打開此檔案，將第 27 行的 <code>TARGET_URL</code> 換成你最新的 Apps Script 網址後再上傳至 GitHub。';
-    }
+    (function () {
+      const TOKEN_KEYS = {
+        admin: "kcbc_portal_dt_admin_v1",
+        editor: "kcbc_portal_dt_editor_v1"
+      };
+      const baseGasUrl = TARGET_URL.split("?")[0];
+      const mode = RAW_MODE === "editor" ? "editor" : "admin";
+
+      const loadingBox = document.getElementById("loadingBox");
+      const loadingSpinner = document.getElementById("loadingSpinner");
+      const statusTitle = document.getElementById("statusTitle");
+      const statusDesc = document.getElementById("statusDesc");
+      const loadingActions = document.getElementById("loadingActions");
+      const manualLoginLink = document.getElementById("manualLoginLink");
+      const fallbackLink = document.getElementById("fallbackLink");
+
+      const loginBox = document.getElementById("loginBox");
+      const loginIcon = document.getElementById("loginIcon");
+      const loginTitle = document.getElementById("loginTitle");
+      const loginDesc = document.getElementById("loginDesc");
+      const msgError = document.getElementById("msgError");
+      const msgInfo = document.getElementById("msgInfo");
+      const loginForm = document.getElementById("portalLoginForm");
+      const usernameInput = document.getElementById("usernameInput");
+      const passwordInput = document.getElementById("passwordInput");
+      const togglePwdBtn = document.getElementById("togglePwdBtn");
+      const rememberChk = document.getElementById("rememberChk");
+      const rememberLabel = document.getElementById("rememberLabel");
+      const submitBtn = document.getElementById("submitBtn");
+      const forgotBtn = document.getElementById("forgotBtn");
+      const directGasLink = document.getElementById("directGasLink");
+
+      function buildGasDestination(authCode) {
+        const params = new URLSearchParams(window.location.search);
+        params.delete("logout");
+        params.delete("ac");
+        if (authCode) params.set("ac", authCode);
+        const qs = params.toString();
+        return baseGasUrl + (qs ? "?" + qs : "");
+      }
+
+      if (!IS_VALID_TARGET) {
+        statusTitle.textContent = "⚙️ 尚未設定目標網址";
+        statusDesc.textContent = "請先於本檔案填入最新 Google Apps Script 網址。";
+        loadingSpinner.classList.add("hidden");
+        return;
+      }
+
+      const plainGasDest = buildGasDestination("");
+      fallbackLink.href = plainGasDest;
+      directGasLink.href = plainGasDest;
+
+      if (!IS_PORTAL_AUTH_MODE) {
+        statusTitle.textContent = "📖 正在開啟「樂享聖言金句咭」...";
+        statusDesc.textContent = "若畫面未自動跳轉，請點擊下方連結進入。";
+        loadingActions.classList.remove("hidden");
+        manualLoginLink.classList.add("hidden");
+        return;
+      }
+
+      if (mode === "editor") {
+        document.body.classList.add("mode-editor");
+        document.title = "樂享聖言小組編輯頁登入";
+        loadingSpinner.classList.add("editor");
+        loginIcon.textContent = "🎨";
+        loginTitle.textContent = "樂享聖言小組編輯頁驗證";
+        loginDesc.textContent = "請輸入樂享聖言小組密碼以進入編輯頁（管理員密碼亦通用）";
+        usernameInput.value = "KCBC-Editor";
+        passwordInput.placeholder = "請輸入樂享聖言小組密碼";
+        rememberLabel.textContent = "在此裝置記住登入狀態 90 天（免重複輸入）";
+        submitBtn.textContent = "登入樂享聖言小組編輯頁";
+        forgotBtn.classList.add("hidden");
+      } else {
+        document.title = "樂享聖言管理後台登入";
+        loginIcon.textContent = "🛡️";
+        loginTitle.textContent = "管理後台驗證";
+        loginDesc.textContent = "請輸入管理後台密碼（PIN）以進入管理後台";
+        usernameInput.value = "KCBC-Admin";
+        passwordInput.placeholder = "請輸入管理後台密碼";
+        rememberLabel.textContent = "在此裝置記住登入狀態 30 天（免重複輸入）";
+        submitBtn.textContent = "登入管理後台";
+      }
+
+      function readStoredToken(keyMode) {
+        try {
+          const raw = window.localStorage.getItem(TOKEN_KEYS[keyMode]);
+          if (!raw) return null;
+          const obj = JSON.parse(raw);
+          if (obj && obj.token && obj.exp && Date.now() < Number(obj.exp)) {
+            return obj;
+          }
+          window.localStorage.removeItem(TOKEN_KEYS[keyMode]);
+        } catch (e) {}
+        return null;
+      }
+
+      function saveStoredToken(keyMode, token, exp) {
+        try {
+          if (token && exp) {
+            window.localStorage.setItem(TOKEN_KEYS[keyMode], JSON.stringify({
+              token: String(token),
+              exp: Number(exp)
+            }));
+          } else {
+            window.localStorage.removeItem(TOKEN_KEYS[keyMode]);
+          }
+        } catch (e) {}
+      }
+
+      function clearStoredToken(keyMode) {
+        try {
+          window.localStorage.removeItem(TOKEN_KEYS[keyMode]);
+        } catch (e) {}
+      }
+
+      function showError(msg) {
+        msgError.textContent = msg;
+        msgError.classList.remove("hidden");
+        msgInfo.classList.add("hidden");
+      }
+
+      function showInfo(msg) {
+        msgInfo.textContent = msg;
+        msgInfo.classList.remove("hidden");
+        msgError.classList.add("hidden");
+      }
+
+      function showLoginView(infoText, errText) {
+        loadingBox.classList.add("hidden");
+        loginBox.classList.remove("hidden");
+        if (errText) showError(errText);
+        else if (infoText) showInfo(infoText);
+        else {
+          msgError.classList.add("hidden");
+          msgInfo.classList.add("hidden");
+        }
+        setTimeout(() => {
+          try { passwordInput.focus(); } catch (e) {}
+        }, 60);
+      }
+
+      async function callPortalApi(payload, timeoutMs) {
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), timeoutMs || 15000) : null;
+        try {
+          const resp = await fetch(baseGasUrl, {
+            method: "POST",
+            mode: "cors",
+            redirect: "follow",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(payload),
+            signal: controller ? controller.signal : undefined
+          });
+          const text = await resp.text();
+          return JSON.parse(text);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+
+      function tryStoreCredential(pinVal) {
+        try {
+          if (pinVal && navigator.credentials && typeof navigator.credentials.store === "function" && typeof window.PasswordCredential === "function") {
+            const cred = new window.PasswordCredential({
+              id: mode === "editor" ? "KCBC-Editor" : "KCBC-Admin",
+              name: mode === "editor" ? "樂享聖言小組編輯頁" : "樂享聖言管理後台",
+              password: String(pinVal)
+            });
+            navigator.credentials.store(cred).catch(() => {});
+          }
+        } catch (e) {}
+      }
+
+      togglePwdBtn.addEventListener("click", function () {
+        const isPwd = passwordInput.type === "password";
+        passwordInput.type = isPwd ? "text" : "password";
+        togglePwdBtn.textContent = isPwd ? "🙈" : "👁️";
+      });
+
+      manualLoginLink.addEventListener("click", function () {
+        showLoginView("", "");
+      });
+
+      loginForm.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        const pinVal = String(passwordInput.value || "").trim();
+        if (!pinVal) {
+          showError("請輸入登入密碼（PIN）。");
+          passwordInput.focus();
+          return;
+        }
+        msgError.classList.add("hidden");
+        msgInfo.classList.add("hidden");
+        const origLabel = submitBtn.textContent;
+        submitBtn.disabled = true;
+        submitBtn.textContent = "⏳ 正在驗證密碼...";
+        try {
+          const remember = Boolean(rememberChk.checked);
+          const res = await callPortalApi({
+            action: "portal_login",
+            mode: mode,
+            pin: pinVal,
+            remember: remember
+          }, 18000);
+          if (!res || !res.ok) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = origLabel;
+            showError("❌ " + ((res && res.error) || "密碼不正確，請重新輸入。"));
+            passwordInput.focus();
+            passwordInput.select();
+            return;
+          }
+          if (res.bypass) {
+            window.location.replace(buildGasDestination(""));
+            return;
+          }
+          if (remember && res.deviceToken && res.expiresAt) {
+            saveStoredToken(mode, res.deviceToken, res.expiresAt);
+            tryStoreCredential(pinVal);
+          } else {
+            clearStoredToken(mode);
+          }
+          submitBtn.textContent = "✅ 驗證成功，正在進入...";
+          window.location.replace(buildGasDestination(res.authCode || ""));
+        } catch (err) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = origLabel;
+          showError("⚠️ 連線驗證逾時或失敗，請再試一次，或點擊下方「前往原系統頁面」。");
+        }
+      });
+
+      forgotBtn.addEventListener("click", async function () {
+        if (!confirm("確定要將管理後台登入密碼寄回 terryliu@baptist.org.hk 嗎？")) return;
+        const origTxt = forgotBtn.textContent;
+        forgotBtn.disabled = true;
+        forgotBtn.textContent = "⏳ 正在寄送密碼提示...";
+        try {
+          const res = await callPortalApi({ action: "portal_forgot_pin" }, 18000);
+          if (res && res.ok) {
+            showInfo(res.message || "✅ 已將管理後台登入密碼寄至 terryliu@baptist.org.hk，請檢查信箱！");
+          } else {
+            showError("⚠️ " + ((res && res.error) || "寄送失敗，請稍後再試。"));
+          }
+        } catch (err) {
+          showError("⚠️ 寄送連線逾時，請稍後再試。");
+        } finally {
+          forgotBtn.disabled = false;
+          forgotBtn.textContent = origTxt;
+        }
+      });
+
+      async function bootPortal() {
+        // 1. 登出同步：清除頂層裝置 Token 並通知後端撤銷
+        if (URL_PARAMS.get("logout") === "1") {
+          const adminTok = readStoredToken("admin");
+          const editorTok = readStoredToken("editor");
+          clearStoredToken("admin");
+          clearStoredToken("editor");
+          try {
+            const cleanParams = new URLSearchParams(window.location.search);
+            cleanParams.delete("logout");
+            const cleanQs = cleanParams.toString();
+            window.history.replaceState({}, "", window.location.pathname + (cleanQs ? "?" + cleanQs : ""));
+          } catch (e) {}
+          const revokeTok = (mode === "editor" ? editorTok : adminTok) || adminTok || editorTok;
+          if (revokeTok && revokeTok.token) {
+            callPortalApi({ action: "portal_logout", deviceToken: revokeTok.token }, 6000).catch(() => {});
+          }
+          showLoginView("🚪 已安全登出並清除此裝置的記住登入狀態。", "");
+          return;
+        }
+
+        // 2. 檢查頂層第一方 localStorage 是否有已記住的裝置 Token
+        let stored = readStoredToken(mode);
+        let tokenSourceMode = mode;
+        if (!stored && mode === "editor") {
+          const adminStored = readStoredToken("admin");
+          if (adminStored) {
+            stored = adminStored;
+            tokenSourceMode = "admin";
+          }
+        }
+
+        if (stored && stored.token) {
+          statusTitle.textContent = mode === "editor" ? "🎨 正在前往樂享聖言小組編輯頁..." : "🛡️ 正在前往管理後台...";
+          statusDesc.textContent = "已偵測到此裝置的記住登入狀態，正在安全換取免密票據...";
+          setTimeout(() => loadingActions.classList.remove("hidden"), 2500);
+          try {
+            const res = await callPortalApi({
+              action: "portal_exchange",
+              mode: mode,
+              deviceToken: stored.token
+            }, 15000);
+            if (res && res.ok) {
+              if (res.bypass) {
+                window.location.replace(buildGasDestination(""));
+                return;
+              }
+              if (res.authCode) {
+                statusDesc.textContent = "✅ 驗證通過，正在開啟頁面...";
+                window.location.replace(buildGasDestination(res.authCode));
+                return;
+              }
+            }
+            // Token 已過期或後台密碼已變更 → 清除舊 Token 並請使用者重新登入
+            if (tokenSourceMode === mode || (res && (res.reason === "expired" || res.reason === "pin_changed"))) {
+              clearStoredToken(tokenSourceMode);
+            }
+            showLoginView("", (res && res.error) || "登入狀態已過期，請重新輸入密碼。");
+            return;
+          } catch (err) {
+            showLoginView("", "⚠️ 自動登入連線逾時，請重新輸入密碼或直接前往原系統頁面。");
+            return;
+          }
+        }
+
+        // 3. 若為小組編輯頁且無裝置 Token，先確認目前是否有設定小組密碼（未設密則直接跳轉）
+        if (mode === "editor") {
+          statusTitle.textContent = "🎨 正在開啟樂享聖言小組編輯頁...";
+          statusDesc.textContent = "正在確認小組頁面權限設定...";
+          setTimeout(() => loadingActions.classList.remove("hidden"), 2500);
+          try {
+            const st = await callPortalApi({ action: "portal_status", mode: "editor" }, 12000);
+            if (st && st.ok && !st.pinRequired) {
+              window.location.replace(buildGasDestination(""));
+              return;
+            }
+          } catch (err) {
+            // 無法確認時降級直接前往原系統頁（由原系統判斷是否免密）
+            window.location.replace(buildGasDestination(""));
+            return;
+          }
+        }
+
+        // 4. 顯示頂層登入表單
+        showLoginView("", "");
+      }
+
+      bootPortal();
+    })();
   </script>
 </body>
 </html>
